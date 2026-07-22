@@ -56,7 +56,7 @@
     "@memory-cortex/local-runtime": "workspace:*",
     "@memory-cortex/mcp": "workspace:*",
     "@memory-cortex/native-app-bridge": "workspace:*",
-    "@types/node": "22.15.3",
+    "@types/node": "26.1.1",
     "esbuild": "0.28.1",
     "sqlite-vec": "0.1.9",
     "typescript": "5.9.3",
