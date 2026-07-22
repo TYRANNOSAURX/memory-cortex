@@ -22,11 +22,11 @@
   },
   "dependencies": {
     "@memory-cortex/connector-sdk": "workspace:*",
-    "imapflow": "1.4.7"
+    "imapflow": "1.4.8"
   },
   "devDependencies": {
     "@types/node": "22.15.3",
-    "typescript": "5.9.3",
+    "typescript": "7.0.2",
     "vitest": "4.1.10"
   }
 }

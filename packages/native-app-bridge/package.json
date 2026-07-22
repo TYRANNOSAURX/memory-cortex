@@ -22,12 +22,12 @@
   "dependencies": {
     "@memory-cortex/contracts": "workspace:*",
     "@memory-cortex/core": "workspace:*",
-    "zod": "3.25.76"
+    "zod": "4.4.3"
   },
   "devDependencies": {
     "@memory-cortex/local-runtime": "workspace:*",
     "@types/node": "22.15.3",
-    "typescript": "5.9.3",
+    "typescript": "7.0.2",
     "vitest": "4.1.10"
   }
 }
