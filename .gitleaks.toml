@@ -1,0 +1,12 @@
+title = "Memory Cortex secret scanning"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Public SHA-256 declaration snapshot verified by the SDK package gate"
+paths = ['''^packages/connector-sdk/api/public-types\.sha256\.json$''']
+
+[[allowlists]]
+description = "Generated header from the pinned official Node.js archive verified by build-app.sh"
+paths = ['''^apps/macos/MemoryCortex/\.build/vendor/node-v22\.23\.1-darwin-arm64/include/node/v8-internal\.h$''']

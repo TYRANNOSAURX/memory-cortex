@@ -1,0 +1,8 @@
+{
+  "id": "req-open",
+  "version": 1,
+  "result": {
+    "spaceSession": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "space": { "displayName": "Personal" }
+  }
+}

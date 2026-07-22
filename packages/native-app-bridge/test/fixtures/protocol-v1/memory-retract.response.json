@@ -1,0 +1,12 @@
+{
+  "id": "req-retract",
+  "version": 1,
+  "result": {
+    "operation": "retract",
+    "status": "applied",
+    "previousFactId": "fact:current",
+    "currentFactId": "fact:tombstone",
+    "headRevision": "revision:10",
+    "chainSequence": 10
+  }
+}

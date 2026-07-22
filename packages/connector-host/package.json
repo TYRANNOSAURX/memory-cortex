@@ -1,0 +1,31 @@
+{
+  "name": "@memory-cortex/connector-host",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Private production connector host runtime for Memory Cortex",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --root ../.. --config vitest.config.ts packages/connector-host/test",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "@memory-cortex/connector-sdk": "workspace:*",
+    "@memory-cortex/contracts": "workspace:*",
+    "@memory-cortex/core": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vitest": "4.1.10"
+  }
+}

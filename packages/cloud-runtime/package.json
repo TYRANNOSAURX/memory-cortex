@@ -1,0 +1,54 @@
+{
+  "name": "@memory-cortex/cloud-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Deployable Cloudflare edge and core composition for Memory Cortex",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./deployment": {
+      "types": "./deployment/loader.d.ts",
+      "import": "./deployment/loader.mjs"
+    },
+    "./deployment-manifest": {
+      "types": "./dist/deployment-manifest.d.ts",
+      "import": "./dist/deployment-manifest.js"
+    }
+  },
+  "files": [
+    "dist",
+    "deployment",
+    "migrations",
+    "wrangler.edge.jsonc",
+    "wrangler.core.jsonc"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/build-deployment-bundles.mjs",
+    "prepack": "pnpm --filter @memory-cortex/cloud-runtime... --if-present run build",
+    "test": "vitest run --config vitest.config.ts",
+    "test:deployment": "node scripts/check-deployment-bundle.mjs",
+    "test:migrations": "node scripts/check-d1-migration.mjs",
+    "test:workerd": "vitest run --config vitest.workerd.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json && tsc -p test/workerd/tsconfig.json"
+  },
+  "dependencies": {
+    "@memory-cortex/adapters-cloudflare": "workspace:*",
+    "@memory-cortex/contracts": "workspace:*",
+    "@memory-cortex/core": "workspace:*",
+    "@memory-cortex/hooks": "workspace:*",
+    "@memory-cortex/mcp": "workspace:*",
+    "@memory-cortex/runtime-common": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "0.18.7",
+    "@cloudflare/workers-types": "5.20260722.1",
+    "esbuild": "0.28.1",
+    "typescript": "5.9.3",
+    "vitest": "4.1.10",
+    "wrangler": "4.113.0"
+  }
+}

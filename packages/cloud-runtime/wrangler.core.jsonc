@@ -1,0 +1,77 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "memory-cortex-core",
+  "main": "src/core-entry.ts",
+  "compatibility_date": "2026-07-12",
+  "workers_dev": false,
+  "triggers": {
+    "crons": ["*/1 * * * *"],
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "memory-cortex",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "vectorize": [
+    {
+      "binding": "VECTOR",
+      "index_name": "memory-cortex",
+    },
+  ],
+  "r2_buckets": [
+    {
+      "binding": "BACKUPS",
+      "bucket_name": "memory-cortex-backups",
+    },
+  ],
+  "ai": {
+    "binding": "AI",
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "MCP_SESSION",
+        "class_name": "MemoryCortexMcpSession",
+      },
+      {
+        "name": "HOOK_SESSION",
+        "class_name": "MemoryCortexHookSession",
+      },
+      {
+        "name": "SPACE_WRITER",
+        "class_name": "MemoryCortexSpaceWriter",
+      },
+      {
+        "name": "SPACE_BUDGET",
+        "class_name": "MemoryCortexSpaceBudget",
+      },
+    ],
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "MemoryCortexMcpSession",
+        "MemoryCortexHookSession",
+        "MemoryCortexSpaceWriter",
+        "MemoryCortexSpaceBudget",
+      ],
+    },
+  ],
+  "vars": {
+    "RUNTIME_PROFILE": "cloud-native",
+    "ALLOWED_ORIGINS": "[]",
+    "EMBEDDING_MODEL": "@cf/qwen/qwen3-embedding-0.6b",
+    "EMBEDDING_DIMENSIONS": "1024",
+    "VECTOR_GENERATION": "1",
+    "EXTRACTION_MODEL": "@cf/meta/llama-3.1-8b-instruct-fast",
+    "INTERNAL_ENVELOPE_ACTIVE_KEY_ID": "primary",
+    "REQUESTS_PER_MINUTE": "120",
+    "MUTATIONS_PER_DAY": "10000",
+    "EMBEDDINGS_PER_DAY": "50000",
+    "MEMORY_CORTEX_OWNERSHIP": "REPLACE_WITH_OWNERSHIP_TAG",
+  },
+}

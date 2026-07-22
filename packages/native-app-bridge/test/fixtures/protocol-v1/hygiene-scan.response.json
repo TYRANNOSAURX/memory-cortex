@@ -1,0 +1,27 @@
+{
+  "id": "req-hygiene-scan",
+  "version": 1,
+  "result": {
+    "scan": {
+      "examined": 5,
+      "partial": false,
+      "supportedChecks": ["exact-value-duplicates"],
+      "unsupportedChecks": [
+        "semantic-duplicates-require-model-policy",
+        "staleness-requires-domain-retention-policy",
+        "contradictions-require-domain-schema"
+      ]
+    },
+    "proposals": [
+      {
+        "proposalId": "proposal:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+        "action": "merge",
+        "createdAt": "2031-03-04T05:06:07.000Z",
+        "baseRevision": "revision:9",
+        "affectedFactIds": ["fact:duplicate", "fact:current"],
+        "commitSupported": false,
+        "commitBlockCode": "merge-requires-atomic-ledger-command"
+      }
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "@memory-cortex/adapters-memory",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reference in-memory adapters for Memory Cortex ports",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "@memory-cortex/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.3",
+    "typescript": "5.9.3",
+    "vitest": "4.1.10"
+  }
+}

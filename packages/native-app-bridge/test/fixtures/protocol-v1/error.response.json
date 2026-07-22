@@ -1,0 +1,9 @@
+{
+  "id": "req-hygiene-commit",
+  "version": 1,
+  "error": {
+    "code": "operation_not_supported",
+    "message": "This operation is not supported safely",
+    "retryable": false
+  }
+}

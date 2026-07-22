@@ -1,0 +1,37 @@
+name: Feature request
+description: Propose a change with its privacy, isolation, and operations impact.
+title: "proposal: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: User problem
+      description: Describe the outcome, not a private implementation to copy.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: boundaries
+    attributes:
+      label: Security, privacy, and compatibility impact
+      description: Address spaces, credentials, retention, backup/restore, public contracts, and degraded modes where applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: clean_room
+    attributes:
+      label: Clean-room confirmation
+      options:
+        - label: This proposal does not include private product source, copied implementation text, real fixtures, credentials, or personal data.
+          required: true

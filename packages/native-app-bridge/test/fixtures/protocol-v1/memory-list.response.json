@@ -1,0 +1,50 @@
+{
+  "id": "req-list",
+  "version": 1,
+  "result": {
+    "memories": [
+      {
+        "factId": "fact:current",
+        "entityId": "entity:project",
+        "path": "/decisions",
+        "attribute": "hosting",
+        "valueType": "string",
+        "valueHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "valuePreview": "Use local-first storage",
+        "valuePreviewTruncated": false,
+        "authority": "interactive",
+        "confidence": 1,
+        "validAt": null,
+        "assertedAt": "2031-03-04T05:05:00.000Z",
+        "provenanceKind": "interactive",
+        "status": "current",
+        "revision": 9
+      }
+    ],
+    "facets": {
+      "scope": "page",
+      "authorities": {
+        "admin": 0,
+        "connector": 0,
+        "interactive": 1,
+        "session-miner": 0
+      },
+      "provenanceKinds": {
+        "connector": 0,
+        "interactive": 1,
+        "promotion": 0,
+        "session": 0
+      },
+      "valueTypes": {
+        "boolean": 0,
+        "json": 0,
+        "none": 0,
+        "number": 0,
+        "string": 1
+      },
+      "statuses": { "current": 1, "retracted": 0, "superseded": 0 }
+    },
+    "partial": false,
+    "headRevision": "revision:9"
+  }
+}

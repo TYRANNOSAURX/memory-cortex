@@ -1,0 +1,31 @@
+{
+  "name": "@memory-cortex/adapters-model-common",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Provider-neutral model adapter validation for Memory Cortex",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.13.0 <23"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@memory-cortex/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.3",
+    "typescript": "5.9.3"
+  }
+}

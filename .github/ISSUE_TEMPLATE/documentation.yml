@@ -1,0 +1,32 @@
+name: Documentation issue
+description: Report an inaccurate, incomplete, or unreproducible guide.
+title: "docs: "
+labels:
+  - documentation
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Page or section
+      placeholder: docs/LOCAL-MODE.md, section 3
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Explain the hidden prerequisite, stale command, unsupported claim, or ambiguity.
+    validations:
+      required: true
+  - type: textarea
+    id: proposed
+    attributes:
+      label: Proposed correction
+      description: Optional. Use synthetic values and omit private environment details.
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Data-safety confirmation
+      options:
+        - label: This report contains no credentials, private source content, personal identifiers, or machine-specific private paths.
+          required: true

@@ -1,0 +1,79 @@
+{
+  "id": "req-detail",
+  "version": 1,
+  "result": {
+    "selectedFactId": "fact:current",
+    "currentFactId": "fact:current",
+    "headRevision": "revision:9",
+    "isCurrent": true,
+    "selected": {
+      "factId": "fact:current",
+      "entityId": "entity:project",
+      "path": "/decisions",
+      "attribute": "hosting",
+      "valueType": "string",
+      "valueHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valuePreview": "Use local-first storage",
+      "valuePreviewTruncated": false,
+      "authority": "interactive",
+      "confidence": 1,
+      "validAt": null,
+      "assertedAt": "2031-03-04T05:05:00.000Z",
+      "provenanceKind": "interactive",
+      "status": "current",
+      "revision": 9,
+      "value": { "type": "string", "value": "Use local-first storage" },
+      "valueTruncated": false
+    },
+    "current": {
+      "factId": "fact:current",
+      "entityId": "entity:project",
+      "path": "/decisions",
+      "attribute": "hosting",
+      "valueType": "string",
+      "valueHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valuePreview": "Use local-first storage",
+      "valuePreviewTruncated": false,
+      "authority": "interactive",
+      "confidence": 1,
+      "validAt": null,
+      "assertedAt": "2031-03-04T05:05:00.000Z",
+      "provenanceKind": "interactive",
+      "status": "current",
+      "revision": 9,
+      "value": { "type": "string", "value": "Use local-first storage" },
+      "valueTruncated": false
+    },
+    "history": [
+      {
+        "factId": "fact:current",
+        "entityId": "entity:project",
+        "path": "/decisions",
+        "attribute": "hosting",
+        "valueType": "string",
+        "valueHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "valuePreview": "Use local-first storage",
+        "valuePreviewTruncated": false,
+        "authority": "interactive",
+        "confidence": 1,
+        "validAt": null,
+        "assertedAt": "2031-03-04T05:05:00.000Z",
+        "provenanceKind": "interactive",
+        "status": "current",
+        "revision": 9
+      }
+    ],
+    "historyComplete": true,
+    "provenance": [
+      {
+        "factId": "fact:current",
+        "kind": "interactive",
+        "sourceLabel": "Interactive edit",
+        "observedAt": "2031-03-04T05:04:59.000Z",
+        "parentFactId": null,
+        "hasExternalReference": false
+      }
+    ],
+    "provenanceComplete": true
+  }
+}

@@ -1,0 +1,14 @@
+packages:
+  - "packages/*"
+
+catalog:
+  typescript: 5.9.3
+  vitest: 4.1.10
+
+overrides:
+  # Miniflare still declares sharp 0.34.x, whose bundled libvips is covered by
+  # multiple high-severity advisories. sharp 0.35.x is API-compatible for the
+  # image-loading surface Miniflare exercises and carries the patched libvips.
+  sharp: 0.35.3
+
+onlyBuiltDependencies: []

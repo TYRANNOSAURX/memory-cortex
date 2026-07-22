@@ -1,0 +1,5 @@
+# Exact hostile fixtures used to prove private paths never escape safe diagnostics.
+packages/local-hooks/test/drain-failure-reasons.test.ts:190
+packages/runtime-common/test/runtime-common.test.ts:449
+*:packages/local-hooks/test/drain-failure-reasons.test.ts:190
+*:packages/runtime-common/test/runtime-common.test.ts:449

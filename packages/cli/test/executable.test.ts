@@ -1,0 +1,1649 @@
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  LinuxSecretServiceCredentialStore,
+  MacOsKeychainCredentialStore,
+  DurableRuntimeInstaller,
+  NodeChildProcessRunner,
+  claudeUserConfigPaths,
+  parseCliInstallConfig,
+  rebindClients,
+  registerClients,
+  unregisterClients,
+  verifyClientRegistrations,
+  type ChildProcessRequest,
+  type ChildProcessResult,
+  type ChildProcessRunner,
+} from "../src/index.js";
+
+const roots: string[] = [];
+const TEST_RUNTIME = Object.freeze({
+  runtimeCommand: "/usr/bin/node",
+  runtimeScript: "/opt/memory-cortex/runtime/bin.js",
+});
+afterEach(async () => {
+  await Promise.all(
+    roots.splice(0).map((path) => rm(path, { force: true, recursive: true })),
+  );
+});
+
+async function root(): Promise<string> {
+  const value = await mkdtemp(join(tmpdir(), "memory-cortex-executable-"));
+  roots.push(value);
+  await chmod(value, 0o700);
+  return value;
+}
+
+class SecretRunner implements ChildProcessRunner {
+  readonly requests: ChildProcessRequest[] = [];
+  readonly observedSecrets: string[] = [];
+  output = new Uint8Array();
+  errorOutput = new Uint8Array();
+  exitCode = 0;
+  fail = false;
+  truncated = false;
+
+  async run(request: ChildProcessRequest): Promise<ChildProcessResult> {
+    if (this.fail) throw new Error("unavailable-private-detail");
+    this.requests.push(request);
+    if (request.stdin !== undefined) {
+      this.observedSecrets.push(new TextDecoder().decode(request.stdin));
+    }
+    if (
+      request.command === "/usr/bin/security" &&
+      request.args[0] === "find-generic-password" &&
+      this.output.byteLength === 0
+    ) {
+      return {
+        exitCode: 44,
+        stdout: new Uint8Array(),
+        stderr: new Uint8Array(),
+      };
+    }
+    return {
+      exitCode: this.exitCode,
+      stdout: this.output,
+      stderr: this.errorOutput,
+      stdoutTruncated: this.truncated,
+    };
+  }
+}
+
+class KeychainMemoryRunner implements ChildProcessRunner {
+  readonly values = new Map<string, Uint8Array>();
+  readonly requests: ChildProcessRequest[] = [];
+
+  async run(request: ChildProcessRequest): Promise<ChildProcessResult> {
+    this.requests.push(request);
+    const account = request.args[request.args.indexOf("-a") + 1];
+    if (account === undefined) return encoded(1, {});
+    if (request.args[0] === "add-generic-password") {
+      const input = request.stdin ?? new Uint8Array();
+      const newline = input.indexOf(10);
+      if (newline < 1) return encoded(1, {});
+      this.values.set(account, input.slice(0, newline));
+      return encoded(0, {});
+    }
+    if (request.args[0] === "find-generic-password") {
+      const value = this.values.get(account);
+      if (value === undefined) return encoded(44, {});
+      const output = new Uint8Array(value.byteLength + 1);
+      output.set(value);
+      output[output.length - 1] = 10;
+      return {
+        exitCode: 0,
+        stdout: output,
+        stderr: new Uint8Array(),
+      };
+    }
+    if (request.args[0] === "delete-generic-password") {
+      const found = this.values.delete(account);
+      return encoded(found ? 0 : 44, {});
+    }
+    return encoded(1, {});
+  }
+}
+
+describe("native credential stores", () => {
+  it("feeds Keychain and Secret Service only through child stdin", async () => {
+    const canary = "credential-canary-never-argv";
+    for (const [Store, expectedStdin] of [
+      [MacOsKeychainCredentialStore, `${canary}\n${canary}\n`],
+      [LinuxSecretServiceCredentialStore, canary],
+    ] as const) {
+      const runner = new SecretRunner();
+      const store = new Store(runner);
+      await store.put("install.test.access", new TextEncoder().encode(canary));
+      expect(runner.observedSecrets).toEqual([expectedStdin]);
+      expect(
+        JSON.stringify(
+          runner.requests.map(({ command, args }) => ({ command, args })),
+        ),
+      ).not.toContain(canary);
+      expect(
+        runner.requests
+          .find((request) => request.stdin !== undefined)
+          ?.stdin?.every((byte) => byte === 0),
+      ).toBe(true);
+    }
+  });
+
+  it("returns fixed unavailable errors and zeroes captured output", async () => {
+    const runner = new SecretRunner();
+    runner.fail = true;
+    const store = new MacOsKeychainCredentialStore(runner);
+    await expect(store.get("install.test.access")).rejects.toMatchObject({
+      code: "credential-unavailable",
+    });
+
+    runner.fail = false;
+    runner.output = new TextEncoder().encode("stored-secret-value\n");
+    const secret = await store.get("install.test.access");
+    expect(new TextDecoder().decode(secret)).toBe("stored-secret-value");
+    expect(runner.output.every((byte) => byte === 0)).toBe(true);
+    secret.fill(0);
+  });
+
+  it("round-trips Keychain values above the interactive prompt limit", async () => {
+    const runner = new KeychainMemoryRunner();
+    const store = new MacOsKeychainCredentialStore(runner);
+    const value = new Uint8Array(513).fill(65);
+    await store.put("install.test.large", value);
+    const restored = await store.get("install.test.large");
+    expect(restored).toEqual(value);
+    expect(
+      runner.requests.every((request) =>
+        request.args.every((argument) => !argument.includes("QUFBQUFB")),
+      ),
+    ).toBe(true);
+    await store.delete("install.test.large");
+    await expect(store.get("install.test.large")).rejects.toMatchObject({
+      code: "credential-unavailable",
+    });
+    restored.fill(0);
+    value.fill(0);
+  });
+
+  it("sends exact child stdin and surfaces bounded stderr and truncation", async () => {
+    const runner = new NodeChildProcessRunner();
+    const result = await runner.run({
+      command: process.execPath,
+      args: [
+        "-e",
+        "const c=[];process.stdin.on('data',x=>c.push(x));process.stdin.on('end',()=>{process.stdout.write(Buffer.concat(c).toString('base64'));process.stderr.write('bounded-error')})",
+      ],
+      stdin: new TextEncoder().encode("exact-secret-without-newline"),
+    });
+    expect(new TextDecoder().decode(result.stdout)).toBe(
+      Buffer.from("exact-secret-without-newline").toString("base64"),
+    );
+    expect(new TextDecoder().decode(result.stderr)).toBe("bounded-error");
+    expect(result.stdoutTruncated).toBe(false);
+    expect(result.stderrTruncated).toBe(false);
+    result.stdout.fill(0);
+    result.stderr?.fill(0);
+
+    const secretRunner = new SecretRunner();
+    secretRunner.output = new TextEncoder().encode("private-output-value");
+    secretRunner.errorOutput = new TextEncoder().encode("private-error-value");
+    secretRunner.truncated = true;
+    await expect(
+      new LinuxSecretServiceCredentialStore(secretRunner).get(
+        "install.test.access",
+      ),
+    ).rejects.toMatchObject({ code: "credential-unavailable" });
+    expect(secretRunner.output.every((byte) => byte === 0)).toBe(true);
+    expect(secretRunner.errorOutput.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it("enforces Secret Service's sub-8-KiB payload boundary", async () => {
+    const runner = new SecretRunner();
+    const store = new LinuxSecretServiceCredentialStore(runner);
+    await expect(store.put("maximum", new Uint8Array(8_191).fill(65))).resolves
+      .toBeUndefined;
+    await expect(
+      store.put("too-large", new Uint8Array(8_192).fill(65)),
+    ).rejects.toMatchObject({ code: "credential-unavailable" });
+    expect(runner.requests).toHaveLength(1);
+  });
+});
+
+class ClientRunner implements ChildProcessRunner {
+  readonly requests: ChildProcessRequest[] = [];
+  readonly codex = new Map<string, readonly string[]>();
+  readonly codexCommands = new Map<string, string>();
+  readonly claude = new Map<string, readonly string[]>();
+  readonly claudeCommands = new Map<string, string>();
+  collision = false;
+  codexListExitCode = 0;
+  mutationExitCode = 0;
+  throwAfterMutation = false;
+  failNextAdd = false;
+  omitTransport = false;
+
+  constructor(readonly claudeConfigPath?: string) {}
+
+  async syncClaudeConfig(): Promise<void> {
+    await this.#writeClaudeConfig();
+  }
+
+  async run(request: ChildProcessRequest): Promise<ChildProcessResult> {
+    this.requests.push(request);
+    const args = request.args;
+    if (request.command === "codex" && args[1] === "list") {
+      if (this.codexListExitCode !== 0)
+        return encoded(this.codexListExitCode, {});
+      return encoded(
+        0,
+        [...this.codex].map(([name, registered]) => ({
+          name,
+          ...(this.omitTransport
+            ? {}
+            : {
+                transport: this.collision
+                  ? { type: "stdio", command: "other-command", args: [] }
+                  : {
+                      type: "stdio",
+                      command:
+                        this.codexCommands.get(name) ??
+                        TEST_RUNTIME.runtimeCommand,
+                      args: registered,
+                    },
+              }),
+        })),
+      );
+    }
+    if (this.mutationExitCode !== 0) return encoded(this.mutationExitCode, {});
+    if (
+      this.failNextAdd &&
+      (request.command === "codex" || request.command === "claude") &&
+      args[1] === "add"
+    ) {
+      this.failNextAdd = false;
+      return encoded(9, {});
+    }
+    if (request.command === "codex" && args[1] === "add") {
+      this.codex.set(args[2] ?? "", args.slice(5));
+      this.codexCommands.set(
+        args[2] ?? "",
+        args[4] ?? TEST_RUNTIME.runtimeCommand,
+      );
+      if (this.throwAfterMutation) throw new Error("lost process result");
+    }
+    if (request.command === "claude" && args[1] === "add") {
+      this.claude.set(args[4] ?? "", args.slice(7));
+      this.claudeCommands.set(
+        args[4] ?? "",
+        args[6] ?? TEST_RUNTIME.runtimeCommand,
+      );
+      await this.#writeClaudeConfig();
+      if (this.throwAfterMutation) throw new Error("lost process result");
+    }
+    if (request.command === "codex" && args[1] === "remove") {
+      this.codex.delete(args[2] ?? "");
+      this.codexCommands.delete(args[2] ?? "");
+    }
+    if (request.command === "claude" && args[1] === "remove") {
+      this.claude.delete(args[4] ?? "");
+      this.claudeCommands.delete(args[4] ?? "");
+      await this.#writeClaudeConfig();
+    }
+    return encoded(0, {});
+  }
+
+  async #writeClaudeConfig(): Promise<void> {
+    if (this.claudeConfigPath === undefined) throw new Error("claude path");
+    await writeFile(
+      this.claudeConfigPath,
+      JSON.stringify({
+        mcpServers: Object.fromEntries(
+          [...this.claude].map(([name, args]) => [
+            name,
+            {
+              type: "stdio",
+              command:
+                this.claudeCommands.get(name) ?? TEST_RUNTIME.runtimeCommand,
+              args,
+              env: {},
+            },
+          ]),
+        ),
+      }),
+      { mode: 0o600 },
+    );
+  }
+}
+
+describe("structural client registration", () => {
+  it("resolves Claude 2.1 user-scope registry paths", () => {
+    expect(claudeUserConfigPaths("/tmp/test-user")).toEqual({
+      mcpConfigPath: "/tmp/test-user/.claude.json",
+      settingsPath: "/tmp/test-user/.claude/settings.json",
+    });
+    expect(
+      claudeUserConfigPaths("/tmp/test-user", "/private/claude-config"),
+    ).toEqual({
+      mcpConfigPath: "/private/claude-config/.claude.json",
+      settingsPath: "/private/claude-config/settings.json",
+    });
+    expect(
+      claudeUserConfigPaths("/tmp/test-user", "isolated", "/private/run"),
+    ).toEqual({
+      mcpConfigPath: "/private/run/isolated/.claude.json",
+      settingsPath: "/private/run/isolated/settings.json",
+    });
+  });
+
+  it("is idempotent, preserves partial config, and uninstalls only owned entries", async () => {
+    const directory = await root();
+    const settings = join(directory, "settings.json");
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const instructions = join(directory, "CLAUDE.md");
+    const receipt = join(directory, "clients.json");
+    await writeFile(
+      settings,
+      JSON.stringify({
+        theme: "dark",
+        hooks: {
+          SessionStart: [
+            {
+              matcher: "startup",
+              hooks: [{ type: "command", command: "other-hook" }],
+            },
+          ],
+        },
+      }),
+      { mode: 0o600 },
+    );
+    await writeFile(instructions, "# Existing instructions\n\nKeep this.\n", {
+      mode: 0o644,
+    });
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const options = {
+      installId: "install-test",
+      clients: ["codex", "claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath: receipt,
+      claudeMcpConfigPath,
+      claudeSettingsPath: settings,
+      instructionPath: instructions,
+      ...TEST_RUNTIME,
+    };
+
+    await registerClients(options);
+    await registerClients(options);
+    expect(
+      runner.requests.filter(({ args }) => args[1] === "add"),
+    ).toHaveLength(2);
+    const installed = JSON.parse(await readFile(settings, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect(installed["theme"]).toBe("dark");
+    expect(JSON.stringify(installed)).toContain("other-hook");
+    expect(
+      JSON.stringify(installed).match(/"command":"\/usr\/bin\/node"/g),
+    ).toHaveLength(4);
+    expect(JSON.stringify(installed)).toContain(
+      '"args":["/opt/memory-cortex/runtime/bin.js","hook","--install-id","install-test","--space","space-1"]',
+    );
+    expect(JSON.stringify(installed)).toContain('"async":true,"timeout":1');
+    expect(await readFile(instructions, "utf8")).toContain(
+      "# Existing instructions",
+    );
+    expect(await readFile(instructions, "utf8")).toContain(
+      "memory-cortex:instructions:v1:start",
+    );
+    const healthOptions = {
+      installId: options.installId,
+      clients: options.clients,
+      spaces: options.spaces.map(({ key }) => ({ key })),
+      runner,
+      receiptPath: receipt,
+      claudeMcpConfigPath,
+      claudeSettingsPath: settings,
+      instructionPath: instructions,
+      ...TEST_RUNTIME,
+    };
+    await expect(verifyClientRegistrations(healthOptions)).resolves.toBe(true);
+    const tampered = structuredClone(installed) as {
+      hooks: { SessionEnd: { hooks: { async?: boolean }[] }[] };
+    };
+    delete tampered.hooks.SessionEnd[0]?.hooks[0]?.async;
+    await writeFile(settings, JSON.stringify(tampered), { mode: 0o600 });
+    await expect(verifyClientRegistrations(healthOptions)).resolves.toBe(false);
+    await writeFile(settings, JSON.stringify(installed), { mode: 0o600 });
+    await writeFile(
+      instructions,
+      (await readFile(instructions, "utf8")).replace(
+        "memory-cortex:instructions:v1:end",
+        "memory-cortex:instructions:v1:changed",
+      ),
+      { mode: 0o644 },
+    );
+    await expect(verifyClientRegistrations(healthOptions)).resolves.toBe(false);
+    await writeFile(instructions, "# Existing instructions\n\nKeep this.\n", {
+      mode: 0o644,
+    });
+    await registerClients(options);
+
+    await unregisterClients(options);
+    const removed = JSON.parse(await readFile(settings, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect(removed["theme"]).toBe("dark");
+    expect(JSON.stringify(removed)).toContain("other-hook");
+    expect(JSON.stringify(removed)).not.toContain(
+      `"command":"${TEST_RUNTIME.runtimeCommand}"`,
+    );
+    expect(await readFile(instructions, "utf8")).toBe(
+      "# Existing instructions\n\nKeep this.\n",
+    );
+  });
+
+  it("rebinds only receipt-owned client commands and Claude hooks", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const instructionPath = join(directory, "CLAUDE.md");
+    const receiptPath = join(directory, "clients.json");
+    await writeFile(
+      claudeSettingsPath,
+      JSON.stringify({
+        theme: "dark",
+        hooks: {
+          SessionStart: [
+            {
+              matcher: "foreign",
+              hooks: [{ type: "command", command: "/usr/bin/foreign-hook" }],
+            },
+          ],
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    runner.codex.set("unrelated-codex", ["unrelated-script"]);
+    runner.claude.set("unrelated-claude", ["unrelated-script"]);
+    const owned = {
+      installId: "install-test",
+      clients: ["codex", "claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath,
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      instructionPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(owned);
+    const nextCommand = "/opt/homebrew/opt/node@22/bin/node";
+
+    await rebindClients({ ...owned, runtimeCommand: nextCommand });
+
+    const serverName = "memory-cortex-install-test-space-1";
+    expect(runner.codexCommands.get(serverName)).toBe(nextCommand);
+    expect(runner.claudeCommands.get(serverName)).toBe(nextCommand);
+    expect(runner.codex.get("unrelated-codex")).toEqual(["unrelated-script"]);
+    expect(runner.claude.get("unrelated-claude")).toEqual(["unrelated-script"]);
+    const receipt = JSON.parse(await readFile(receiptPath, "utf8")) as {
+      runtimeCommand: string;
+      runtimeScript: string;
+    };
+    expect(receipt).toMatchObject({
+      runtimeCommand: nextCommand,
+      runtimeScript: TEST_RUNTIME.runtimeScript,
+    });
+    const settings = await readFile(claudeSettingsPath, "utf8");
+    expect(settings.match(new RegExp(nextCommand, "g"))).toHaveLength(4);
+    expect(settings).toContain("/usr/bin/foreign-hook");
+    await expect(
+      verifyClientRegistrations({
+        ...owned,
+        runtimeCommand: nextCommand,
+        spaces: [{ key: "space-1" }],
+      }),
+    ).resolves.toBe(true);
+  });
+
+  it("rolls a failed command migration back and safely retries", async () => {
+    const directory = await root();
+    const runner = new ClientRunner();
+    const receiptPath = join(directory, "clients.json");
+    const owned = {
+      installId: "install-test",
+      clients: ["codex"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(owned);
+    const serverName = "memory-cortex-install-test-space-1";
+    const next = {
+      ...owned,
+      runtimeCommand: "/opt/homebrew/opt/node@22/bin/node",
+    };
+    runner.failNextAdd = true;
+
+    await expect(rebindClients(next)).rejects.toMatchObject({
+      code: "client-config-invalid",
+    });
+    expect(runner.codexCommands.get(serverName)).toBe(
+      TEST_RUNTIME.runtimeCommand,
+    );
+    expect(JSON.parse(await readFile(receiptPath, "utf8"))).toMatchObject({
+      runtimeCommand: TEST_RUNTIME.runtimeCommand,
+    });
+
+    await expect(rebindClients(next)).resolves.toBeUndefined();
+    expect(runner.codexCommands.get(serverName)).toBe(next.runtimeCommand);
+    expect(JSON.parse(await readFile(receiptPath, "utf8"))).toMatchObject({
+      runtimeCommand: next.runtimeCommand,
+    });
+  });
+
+  it("converges a process-loss journal containing old, new, and absent registrations", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const instructionPath = join(directory, "CLAUDE.md");
+    const receiptPath = join(directory, "clients.json");
+    await writeFile(
+      claudeSettingsPath,
+      JSON.stringify({
+        hooks: {
+          SessionStart: [
+            {
+              matcher: "foreign",
+              hooks: [{ type: "command", command: "/usr/bin/foreign-hook" }],
+            },
+          ],
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    runner.codex.set("unrelated-codex", ["unrelated-codex-script"]);
+    runner.codexCommands.set("unrelated-codex", "/usr/bin/foreign-node");
+    runner.claude.set("unrelated-claude", ["unrelated-claude-script"]);
+    runner.claudeCommands.set("unrelated-claude", "/usr/bin/foreign-node");
+    const owned = {
+      installId: "install-test",
+      clients: ["codex", "claude-code"] as const,
+      spaces: [
+        { key: "space-1", displayName: "Primary" },
+        { key: "space-2", displayName: "Secondary" },
+      ] as const,
+      runner,
+      receiptPath,
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      instructionPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(owned);
+    const nextCommand = "/opt/homebrew/opt/node@22/bin/node";
+    const first = "memory-cortex-install-test-space-1";
+    const second = "memory-cortex-install-test-space-2";
+
+    // Model SIGKILL after external mutations but before the old-command
+    // receipt could be committed: no catch/rollback code gets to run.
+    runner.codexCommands.set(first, nextCommand); // exact new
+    // The second Codex registration remains exact old.
+    runner.claudeCommands.set(first, nextCommand); // exact new
+    runner.claude.delete(second); // exact absent
+    runner.claudeCommands.delete(second);
+    await runner.syncClaudeConfig();
+    expect(JSON.parse(await readFile(receiptPath, "utf8"))).toMatchObject({
+      runtimeCommand: TEST_RUNTIME.runtimeCommand,
+    });
+
+    await expect(
+      rebindClients({ ...owned, runtimeCommand: nextCommand }),
+    ).resolves.toBeUndefined();
+
+    for (const serverName of [first, second]) {
+      expect(runner.codexCommands.get(serverName)).toBe(nextCommand);
+      expect(runner.claudeCommands.get(serverName)).toBe(nextCommand);
+    }
+    expect(runner.codex.get("unrelated-codex")).toEqual([
+      "unrelated-codex-script",
+    ]);
+    expect(runner.codexCommands.get("unrelated-codex")).toBe(
+      "/usr/bin/foreign-node",
+    );
+    expect(runner.claude.get("unrelated-claude")).toEqual([
+      "unrelated-claude-script",
+    ]);
+    expect(runner.claudeCommands.get("unrelated-claude")).toBe(
+      "/usr/bin/foreign-node",
+    );
+    expect(await readFile(claudeSettingsPath, "utf8")).toContain(
+      "/usr/bin/foreign-hook",
+    );
+    expect(JSON.parse(await readFile(receiptPath, "utf8"))).toMatchObject({
+      runtimeCommand: nextCommand,
+    });
+    await expect(
+      verifyClientRegistrations({
+        ...owned,
+        runtimeCommand: nextCommand,
+        spaces: [{ key: "space-1" }, { key: "space-2" }],
+      }),
+    ).resolves.toBe(true);
+  });
+
+  it("converges mixed old and new Claude hooks after process loss", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const instructionPath = join(directory, "CLAUDE.md");
+    const receiptPath = join(directory, "clients.json");
+    await writeFile(
+      claudeSettingsPath,
+      JSON.stringify({
+        hooks: {
+          SessionStart: [
+            {
+              matcher: "foreign",
+              hooks: [{ type: "command", command: "/usr/bin/foreign-hook" }],
+            },
+          ],
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const owned = {
+      installId: "install-test",
+      clients: ["claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath,
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      instructionPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(owned);
+    const serverName = "memory-cortex-install-test-space-1";
+    const nextCommand = "/opt/homebrew/opt/node@22/bin/node";
+    runner.claudeCommands.set(serverName, nextCommand);
+    await runner.syncClaudeConfig();
+    const settings = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as {
+      hooks: Record<
+        string,
+        { hooks: { command: string; args?: string[] }[] }[]
+      >;
+    };
+    for (const event of ["SessionStart", "PreCompact"]) {
+      const handler = settings.hooks[event]
+        ?.flatMap((entry) => entry.hooks)
+        .find((hook) => hook.args?.[3] === "install-test");
+      if (handler === undefined) throw new Error(`missing ${event} hook`);
+      handler.command = nextCommand;
+    }
+    await writeFile(claudeSettingsPath, JSON.stringify(settings), {
+      mode: 0o600,
+    });
+    expect(JSON.parse(await readFile(receiptPath, "utf8"))).toMatchObject({
+      runtimeCommand: TEST_RUNTIME.runtimeCommand,
+    });
+
+    await expect(
+      rebindClients({ ...owned, runtimeCommand: nextCommand }),
+    ).resolves.toBeUndefined();
+
+    const converged = await readFile(claudeSettingsPath, "utf8");
+    expect(converged.match(new RegExp(nextCommand, "g"))).toHaveLength(4);
+    expect(converged).toContain("/usr/bin/foreign-hook");
+    await expect(
+      verifyClientRegistrations({
+        ...owned,
+        runtimeCommand: nextCommand,
+        spaces: [{ key: "space-1" }],
+      }),
+    ).resolves.toBe(true);
+  });
+
+  it("rejects a competing install hook claim before client mutation", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const instructionPath = join(directory, "CLAUDE.md");
+    const receiptPath = join(directory, "clients.json");
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const owned = {
+      installId: "install-test",
+      clients: ["codex", "claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath,
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      instructionPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(owned);
+    const settings = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as {
+      hooks: Record<string, unknown[]>;
+    };
+    settings.hooks["SessionStart"]?.push({
+      hooks: [
+        {
+          type: "command",
+          command: "/usr/bin/competing-node",
+          args: [
+            "/usr/bin/competing-script",
+            "hook",
+            "--install-id",
+            "install-test",
+            "--space",
+            "space-1",
+          ],
+          timeout: 5,
+        },
+      ],
+    });
+    await writeFile(claudeSettingsPath, JSON.stringify(settings), {
+      mode: 0o600,
+    });
+    const mutationsBefore = runner.requests.filter(
+      ({ args }) => args[1] === "add" || args[1] === "remove",
+    ).length;
+    const serverName = "memory-cortex-install-test-space-1";
+
+    await expect(
+      rebindClients({
+        ...owned,
+        runtimeCommand: "/opt/homebrew/opt/node@22/bin/node",
+      }),
+    ).rejects.toMatchObject({ code: "client-config-conflict" });
+
+    expect(
+      runner.requests.filter(
+        ({ args }) => args[1] === "add" || args[1] === "remove",
+      ),
+    ).toHaveLength(mutationsBefore);
+    expect(runner.codexCommands.get(serverName)).toBe(
+      TEST_RUNTIME.runtimeCommand,
+    );
+    expect(runner.claudeCommands.get(serverName)).toBe(
+      TEST_RUNTIME.runtimeCommand,
+    );
+    expect(JSON.parse(await readFile(receiptPath, "utf8"))).toMatchObject({
+      runtimeCommand: TEST_RUNTIME.runtimeCommand,
+    });
+  });
+
+  it("rejects unowned and conflicting registrations before mutation", async () => {
+    const directory = await root();
+    const nextCommand = "/opt/homebrew/opt/node@22/bin/node";
+    const serverName = "memory-cortex-install-test-space-1";
+
+    const unownedRunner = new ClientRunner();
+    const unowned = {
+      installId: "install-test",
+      clients: ["generic-mcp"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner: unownedRunner,
+      receiptPath: join(directory, "unowned.clients.json"),
+      ...TEST_RUNTIME,
+    };
+    await registerClients(unowned);
+    unownedRunner.codex.set(serverName, [
+      TEST_RUNTIME.runtimeScript,
+      "mcp-proxy",
+      "--install-id",
+      "install-test",
+      "--space",
+      "space-1",
+    ]);
+    const unownedMutationCount = unownedRunner.requests.filter(
+      ({ args }) => args[1] === "add" || args[1] === "remove",
+    ).length;
+    await expect(
+      rebindClients({
+        ...unowned,
+        clients: ["codex"],
+        runtimeCommand: nextCommand,
+      }),
+    ).rejects.toMatchObject({ code: "client-config-conflict" });
+    expect(
+      unownedRunner.requests.filter(
+        ({ args }) => args[1] === "add" || args[1] === "remove",
+      ),
+    ).toHaveLength(unownedMutationCount);
+
+    const conflictingRunner = new ClientRunner();
+    const conflicting = {
+      installId: "conflicting-install",
+      clients: ["codex"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner: conflictingRunner,
+      receiptPath: join(directory, "conflicting.clients.json"),
+      ...TEST_RUNTIME,
+    };
+    await registerClients(conflicting);
+    const conflictingName = "memory-cortex-conflicting-install-space-1";
+    conflictingRunner.codexCommands.set(
+      conflictingName,
+      "/usr/bin/foreign-node",
+    );
+    const conflictingMutationCount = conflictingRunner.requests.filter(
+      ({ args }) => args[1] === "add" || args[1] === "remove",
+    ).length;
+    await expect(
+      rebindClients({ ...conflicting, runtimeCommand: nextCommand }),
+    ).rejects.toMatchObject({ code: "client-config-conflict" });
+    expect(
+      conflictingRunner.requests.filter(
+        ({ args }) => args[1] === "add" || args[1] === "remove",
+      ),
+    ).toHaveLength(conflictingMutationCount);
+  });
+
+  it("refuses update rebind without an ownership receipt", async () => {
+    const directory = await root();
+    const runner = new ClientRunner();
+    const serverName = "memory-cortex-install-test-space-1";
+    runner.codex.set(serverName, [
+      TEST_RUNTIME.runtimeScript,
+      "mcp-proxy",
+      "--install-id",
+      "install-test",
+      "--space",
+      "space-1",
+    ]);
+    const mutationCount = runner.requests.length;
+
+    await expect(
+      rebindClients({
+        installId: "install-test",
+        clients: ["codex"],
+        spaces: [{ key: "space-1", displayName: "Primary" }],
+        runner,
+        receiptPath: join(directory, "missing.clients.json"),
+        runtimeCommand: "/opt/homebrew/opt/node@22/bin/node",
+        runtimeScript: TEST_RUNTIME.runtimeScript,
+      }),
+    ).rejects.toMatchObject({ code: "client-config-conflict" });
+    expect(runner.requests).toHaveLength(mutationCount);
+  });
+
+  it("requires the owned receipt for manual generic MCP health", async () => {
+    const directory = await root();
+    const receiptPath = join(directory, "generic-clients.json");
+    const runner = new ClientRunner();
+    const options = {
+      installId: "generic-only",
+      clients: ["generic-mcp"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(options);
+    await expect(
+      verifyClientRegistrations({
+        ...options,
+        spaces: [{ key: "space-1" }],
+      }),
+    ).resolves.toBe(true);
+    await rm(receiptPath);
+    await expect(
+      verifyClientRegistrations({
+        ...options,
+        spaces: [{ key: "space-1" }],
+      }),
+    ).resolves.toBe(false);
+  });
+
+  it("fails closed on an existing MCP name collision", async () => {
+    const directory = await root();
+    const runner = new ClientRunner();
+    runner.codex.set("memory-cortex-install-test-space-1", []);
+    runner.collision = true;
+    await expect(
+      registerClients({
+        installId: "install-test",
+        clients: ["codex"],
+        spaces: [{ key: "space-1", displayName: "Primary" }],
+        runner,
+        receiptPath: join(directory, "clients.json"),
+        ...TEST_RUNTIME,
+      }),
+    ).rejects.toMatchObject({ code: "client-config-conflict" });
+    expect(
+      runner.requests.filter(({ args }) => args[1] === "add"),
+    ).toHaveLength(0);
+  });
+
+  it("does not treat a malformed named Codex entry as absence", async () => {
+    const directory = await root();
+    const runner = new ClientRunner();
+    runner.codex.set("memory-cortex-install-test-space-1", []);
+    runner.omitTransport = true;
+    await expect(
+      registerClients({
+        installId: "install-test",
+        clients: ["codex"],
+        spaces: [{ key: "space-1", displayName: "Primary" }],
+        runner,
+        receiptPath: join(directory, "clients.json"),
+        ...TEST_RUNTIME,
+      }),
+    ).rejects.toMatchObject({ code: "client-config-conflict" });
+    expect(
+      runner.requests.filter(({ args }) => args[1] === "add"),
+    ).toHaveLength(0);
+  });
+
+  it("uses Claude's structured user config so joined argv cannot spoof ownership", async () => {
+    const directory = await root();
+    const configPath = join(directory, ".claude.json");
+    const expectedScript = "/opt/memory cortex/runtime/bin.js";
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        mcpServers: {
+          "memory-cortex-install-test-space-1": {
+            type: "stdio",
+            command: TEST_RUNTIME.runtimeCommand,
+            // This joins to the same human-readable text as expectedScript,
+            // but is a different argv array and therefore foreign.
+            args: [
+              "/opt/memory",
+              "cortex/runtime/bin.js",
+              "mcp-proxy",
+              "--install-id",
+              "install-test",
+              "--space",
+              "space-1",
+            ],
+            env: {},
+          },
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const runner = new ClientRunner(configPath);
+    await expect(
+      registerClients({
+        installId: "install-test",
+        clients: ["claude-code"],
+        spaces: [{ key: "space-1", displayName: "Primary" }],
+        runner,
+        receiptPath: join(directory, "clients.json"),
+        claudeMcpConfigPath: configPath,
+        runtimeCommand: TEST_RUNTIME.runtimeCommand,
+        runtimeScript: expectedScript,
+      }),
+    ).rejects.toMatchObject({ code: "client-config-conflict" });
+    expect(
+      runner.requests.filter(({ args }) => args[1] === "add"),
+    ).toHaveLength(0);
+  });
+
+  it("retains its receipt rather than removing a modified Claude registration", async () => {
+    const directory = await root();
+    const configPath = join(directory, ".claude.json");
+    const receiptPath = join(directory, "clients.json");
+    const runner = new ClientRunner(configPath);
+    const options = {
+      installId: "install-test",
+      clients: ["claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath,
+      claudeMcpConfigPath: configPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(options);
+    const config = JSON.parse(await readFile(configPath, "utf8")) as {
+      mcpServers: Record<string, Record<string, unknown>>;
+    };
+    const registration =
+      config.mcpServers["memory-cortex-install-test-space-1"];
+    if (registration === undefined) throw new Error("missing registration");
+    registration["env"] = { USER_OVERRIDE: "present" };
+    await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
+    await expect(unregisterClients(options)).rejects.toMatchObject({
+      code: "client-config-conflict",
+    });
+    expect(
+      runner.requests.filter(({ args }) => args[1] === "remove"),
+    ).toHaveLength(0);
+    expect(await readFile(receiptPath, "utf8")).toContain(
+      "memory-cortex-install-test-space-1",
+    );
+  });
+
+  it("distinguishes Codex absence from lookup failure and retains receipts", async () => {
+    const directory = await root();
+    const runner = new ClientRunner();
+    const receiptPath = join(directory, "clients.json");
+    const options = {
+      installId: "install-test",
+      clients: ["codex"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(options);
+    runner.codexListExitCode = 2;
+    await expect(unregisterClients(options)).rejects.toMatchObject({
+      code: "client-config-invalid",
+    });
+    expect(runner.codex.has("memory-cortex-install-test-space-1")).toBe(true);
+    expect(await readFile(receiptPath, "utf8")).toContain(
+      "memory-cortex-install-test-space-1",
+    );
+
+    const uncertain = join(directory, "uncertain.json");
+    await expect(
+      registerClients({ ...options, receiptPath: uncertain }),
+    ).rejects.toMatchObject({ code: "client-config-invalid" });
+    expect(await readFile(uncertain, "utf8")).toContain('"codex": []');
+    expect(
+      runner.requests.filter(({ args }) => args[1] === "remove"),
+    ).toHaveLength(0);
+
+    runner.codexListExitCode = 0;
+    runner.mutationExitCode = 9;
+    await expect(unregisterClients(options)).rejects.toMatchObject({
+      code: "client-config-invalid",
+    });
+    expect(runner.codex.has("memory-cortex-install-test-space-1")).toBe(true);
+    expect(await readFile(receiptPath, "utf8")).toContain(
+      "memory-cortex-install-test-space-1",
+    );
+  });
+
+  it("serializes concurrent registration changes for one receipt", async () => {
+    const directory = await root();
+    const runner = new ClientRunner();
+    const options = {
+      installId: "install-test",
+      clients: ["codex"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath: join(directory, "clients.json"),
+      ...TEST_RUNTIME,
+    };
+    await Promise.all([registerClients(options), registerClients(options)]);
+    expect(
+      runner.requests.filter(({ args }) => args[1] === "add"),
+    ).toHaveLength(1);
+    expect(
+      runner.requests.filter(
+        ({ command, args }) => command === "codex" && args[1] === "get",
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("recovers an exact dead-process registration lock", async () => {
+    const directory = await root();
+    const runner = new ClientRunner();
+    const receiptPath = join(directory, "clients.json");
+    const lockPath = join(directory, ".memory-cortex-client-mutation.lock");
+    await writeFile(
+      lockPath,
+      `${JSON.stringify({
+        format: "memory-cortex/client-mutation-lock",
+        version: 1,
+        pid: 2_147_483_647,
+        nonce: "a".repeat(64),
+      })}\n`,
+      { mode: 0o600 },
+    );
+    await registerClients({
+      installId: "install-test",
+      clients: ["codex"],
+      spaces: [{ key: "space-1", displayName: "Primary" }],
+      runner,
+      receiptPath,
+      ...TEST_RUNTIME,
+    });
+    await expect(readFile(lockPath, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("journals intent before an external add whose result is lost", async () => {
+    const directory = await root();
+    const runner = new ClientRunner();
+    const receiptPath = join(directory, "clients.json");
+    const options = {
+      installId: "install-test",
+      clients: ["codex"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath,
+      ...TEST_RUNTIME,
+    };
+    runner.throwAfterMutation = true;
+    await expect(registerClients(options)).rejects.toMatchObject({
+      code: "client-config-invalid",
+    });
+    expect(runner.codex.has("memory-cortex-install-test-space-1")).toBe(true);
+    expect(await readFile(receiptPath, "utf8")).toContain(
+      "memory-cortex-install-test-space-1",
+    );
+
+    runner.throwAfterMutation = false;
+    await unregisterClients(options);
+    expect(runner.codex.has("memory-cortex-install-test-space-1")).toBe(false);
+    await expect(readFile(receiptPath, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("registers one opaque MCP entry per space even when display names collide", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const options = {
+      installId: "install-test",
+      clients: ["codex", "claude-code"] as const,
+      spaces: [
+        { key: "space-1", displayName: "Shared" },
+        { key: "space-2", displayName: "Shared" },
+      ] as const,
+      runner,
+      receiptPath: join(directory, "clients.json"),
+      claudeMcpConfigPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(options);
+    expect([...runner.codex.keys()].sort()).toEqual([
+      "memory-cortex-install-test-space-1",
+      "memory-cortex-install-test-space-2",
+    ]);
+    expect([...runner.claude.keys()].sort()).toEqual([
+      "memory-cortex-install-test-space-1",
+      "memory-cortex-install-test-space-2",
+    ]);
+    expect(runner.codex.get("memory-cortex-install-test-space-2")).toEqual([
+      TEST_RUNTIME.runtimeScript,
+      "mcp-proxy",
+      "--install-id",
+      "install-test",
+      "--space",
+      "space-2",
+    ]);
+    await unregisterClients(options);
+    expect(runner.codex.size).toBe(0);
+    expect(runner.claude.size).toBe(0);
+  });
+
+  it("upgrades version-3 global aliases after every install-aware replacement is live", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const receiptPath = join(directory, "clients.json");
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const legacyName = "memory-cortex-space-1";
+    const upgradedName = "memory-cortex-install-test-space-1";
+    const registeredArgs = [
+      TEST_RUNTIME.runtimeScript,
+      "mcp-proxy",
+      "--install-id",
+      "install-test",
+      "--space",
+      "space-1",
+    ];
+    runner.codex.set(legacyName, registeredArgs);
+    runner.claude.set(legacyName, registeredArgs);
+    await writeFile(
+      claudeMcpConfigPath,
+      JSON.stringify({
+        mcpServers: {
+          [legacyName]: {
+            type: "stdio",
+            command: TEST_RUNTIME.runtimeCommand,
+            args: registeredArgs,
+            env: {},
+          },
+        },
+      }),
+      { mode: 0o600 },
+    );
+    await writeFile(
+      receiptPath,
+      `${JSON.stringify({
+        format: "memory-cortex/client-registration",
+        version: 3,
+        installId: "install-test",
+        codex: [legacyName],
+        claude: [legacyName],
+        hookSpaceKey: "space-1",
+        runtimeCommand: TEST_RUNTIME.runtimeCommand,
+        runtimeScript: TEST_RUNTIME.runtimeScript,
+      })}\n`,
+      { mode: 0o600 },
+    );
+    const options = {
+      installId: "install-test",
+      clients: ["codex", "claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath,
+      claudeMcpConfigPath,
+      ...TEST_RUNTIME,
+    };
+
+    await registerClients(options);
+
+    expect([...runner.codex.keys()]).toEqual([upgradedName]);
+    expect([...runner.claude.keys()]).toEqual([upgradedName]);
+    const receipt = JSON.parse(await readFile(receiptPath, "utf8")) as {
+      version: number;
+      codex: string[];
+      claude: string[];
+    };
+    expect(receipt).toMatchObject({
+      version: 3,
+      codex: [upgradedName],
+      claude: [upgradedName],
+    });
+  });
+
+  it("relinquishes a foreign legacy alias and never removes it during repair or uninstall", async () => {
+    const directory = await root();
+    const receiptPath = join(directory, "clients.json");
+    const runner = new ClientRunner();
+    const legacyName = "memory-cortex-space-1";
+    const foreignArgs = [
+      TEST_RUNTIME.runtimeScript,
+      "mcp-proxy",
+      "--install-id",
+      "first-install",
+      "--space",
+      "space-1",
+    ];
+    runner.codex.set(legacyName, foreignArgs);
+    await writeFile(
+      receiptPath,
+      `${JSON.stringify({
+        format: "memory-cortex/client-registration",
+        version: 3,
+        installId: "second-install",
+        codex: [legacyName],
+        claude: [],
+        hookSpaceKey: "space-1",
+        runtimeCommand: TEST_RUNTIME.runtimeCommand,
+        runtimeScript: TEST_RUNTIME.runtimeScript,
+      })}\n`,
+      { mode: 0o600 },
+    );
+    const options = {
+      installId: "second-install",
+      clients: ["codex"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath,
+      ...TEST_RUNTIME,
+    };
+
+    await registerClients(options);
+    expect(runner.codex.get(legacyName)).toEqual(foreignArgs);
+    expect(runner.codex.has("memory-cortex-second-install-space-1")).toBe(true);
+    expect(
+      runner.requests.filter(
+        ({ args }) => args[1] === "remove" && args[2] === legacyName,
+      ),
+    ).toHaveLength(0);
+
+    await unregisterClients(options);
+    expect(runner.codex.get(legacyName)).toEqual(foreignArgs);
+    expect(runner.codex.has("memory-cortex-second-install-space-1")).toBe(
+      false,
+    );
+  });
+
+  it("keeps same-key installations independently addressable and uninstallable", async () => {
+    const directory = await root();
+    const runner = new ClientRunner();
+    const shared = {
+      clients: ["codex"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      ...TEST_RUNTIME,
+    };
+    const first = {
+      ...shared,
+      installId: "first-install",
+      receiptPath: join(directory, "first.clients.json"),
+    };
+    const second = {
+      ...shared,
+      installId: "second-install",
+      receiptPath: join(directory, "second.clients.json"),
+    };
+
+    await registerClients(first);
+    await registerClients(second);
+    expect([...runner.codex.keys()].sort()).toEqual([
+      "memory-cortex-first-install-space-1",
+      "memory-cortex-second-install-space-1",
+    ]);
+
+    await unregisterClients(second);
+    expect([...runner.codex.keys()]).toEqual([
+      "memory-cortex-first-install-space-1",
+    ]);
+    await expect(
+      verifyClientRegistrations({
+        ...first,
+        spaces: [{ key: "space-1" }],
+      }),
+    ).resolves.toBe(true);
+  });
+
+  it("keeps the shared Claude instruction block until the last valid installation is removed", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const instructionPath = join(directory, "CLAUDE.md");
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const shared = {
+      clients: ["claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      instructionPath,
+      ...TEST_RUNTIME,
+    };
+    const first = {
+      ...shared,
+      installId: "first-install",
+      receiptPath: join(directory, "first-install.clients.json"),
+    };
+    const second = {
+      ...shared,
+      installId: "second-install",
+      receiptPath: join(directory, "second-install.clients.json"),
+    };
+
+    await registerClients(first);
+    await registerClients(second);
+    await unregisterClients(second);
+
+    expect(await readFile(instructionPath, "utf8")).toContain(
+      "memory-cortex:instructions:v1:start",
+    );
+    await expect(
+      verifyClientRegistrations({
+        ...first,
+        spaces: [{ key: "space-1" }],
+      }),
+    ).resolves.toBe(true);
+
+    await unregisterClients(first);
+    expect(await readFile(instructionPath, "utf8")).toBe("");
+  });
+
+  it("does not accept a stale foreign receipt as shared Claude instruction ownership", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const instructionPath = join(directory, "CLAUDE.md");
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const own = {
+      installId: "owned-install",
+      clients: ["claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath: join(directory, "owned-install.clients.json"),
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      instructionPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(own);
+    await writeFile(
+      join(directory, "foreign-install.clients.json"),
+      `${JSON.stringify({
+        format: "memory-cortex/client-registration",
+        version: 3,
+        installId: "foreign-install",
+        codex: [],
+        claude: ["memory-cortex-foreign-install-space-1"],
+        hookSpaceKey: "space-1",
+        runtimeCommand: TEST_RUNTIME.runtimeCommand,
+        runtimeScript: TEST_RUNTIME.runtimeScript,
+      })}\n`,
+      { mode: 0o600 },
+    );
+
+    await unregisterClients(own);
+    expect(await readFile(instructionPath, "utf8")).toBe("");
+  });
+
+  it("repairs a partial registration using structural Codex ownership", async () => {
+    const directory = await root();
+    const runner = new ClientRunner();
+    runner.codex.set("memory-cortex-install-test-space-1", [
+      TEST_RUNTIME.runtimeScript,
+      "mcp-proxy",
+      "--install-id",
+      "install-test",
+      "--space",
+      "space-1",
+    ]);
+    await registerClients({
+      installId: "install-test",
+      clients: ["codex"],
+      spaces: [{ key: "space-1", displayName: "Primary" }],
+      runner,
+      receiptPath: join(directory, "clients.json"),
+      ...TEST_RUNTIME,
+    });
+    expect(
+      runner.requests.filter(({ args }) => args[1] === "add"),
+    ).toHaveLength(0);
+    runner.codex.delete("memory-cortex-install-test-space-1");
+    await registerClients({
+      installId: "install-test",
+      clients: ["codex"],
+      spaces: [{ key: "space-1", displayName: "Primary" }],
+      runner,
+      receiptPath: join(directory, "clients.json"),
+      ...TEST_RUNTIME,
+    });
+    expect(runner.codex.has("memory-cortex-install-test-space-1")).toBe(true);
+  });
+
+  it("refuses to uninstall a structurally replaced MCP entry", async () => {
+    const directory = await root();
+    const runner = new ClientRunner();
+    const options = {
+      installId: "install-test",
+      clients: ["codex"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath: join(directory, "clients.json"),
+      ...TEST_RUNTIME,
+    };
+    await registerClients(options);
+    runner.codex.set("memory-cortex-install-test-space-1", ["foreign-script"]);
+    await expect(unregisterClients(options)).rejects.toMatchObject({
+      code: "client-config-conflict",
+    });
+    expect(runner.codex.get("memory-cortex-install-test-space-1")).toEqual([
+      "foreign-script",
+    ]);
+  });
+});
+
+describe("durable runtime ownership", () => {
+  it("copies an npx-style bundle to a stable path, repairs drift, and removes only owned files", async () => {
+    const directory = await root();
+    const source = join(directory, "evictable-npx", "dist");
+    await mkdir(join(source, "assets"), { recursive: true, mode: 0o700 });
+    await writeFile(join(source, "bin.js"), "#!/usr/bin/env node\n", {
+      mode: 0o755,
+    });
+    for (const asset of [
+      "0001_cloud_runtime.sql",
+      "core.bundle.mjs",
+      "edge.bundle.mjs",
+    ])
+      await writeFile(join(source, "assets", asset), `asset:${asset}\n`, {
+        mode: 0o600,
+      });
+    const runtime = new DurableRuntimeInstaller({
+      installId: "durable-test",
+      stateDirectory: join(directory, "state"),
+      sourceScript: join(source, "bin.js"),
+      executablePath: "/usr/bin/node",
+    });
+    const launch = await runtime.install();
+    expect(launch.command).toBe("/usr/bin/node");
+    expect(launch.argsPrefix[0]).not.toContain("evictable-npx");
+    expect(await runtime.verify()).toBe(true);
+    await rm(source, { recursive: true });
+    expect(await readFile(launch.argsPrefix[0], "utf8")).toContain("node");
+
+    await writeFile(launch.argsPrefix[0], "drift\n", { mode: 0o700 });
+    expect(await runtime.verify()).toBe(false);
+    await expect(runtime.install()).rejects.toMatchObject({
+      code: "client-config-invalid",
+    });
+
+    await mkdir(join(directory, "evictable-npx", "dist", "assets"), {
+      recursive: true,
+      mode: 0o700,
+    });
+    await writeFile(
+      join(directory, "evictable-npx", "dist", "bin.js"),
+      "#!/usr/bin/env node\n",
+      { mode: 0o755 },
+    );
+    for (const asset of [
+      "0001_cloud_runtime.sql",
+      "core.bundle.mjs",
+      "edge.bundle.mjs",
+    ])
+      await writeFile(
+        join(directory, "evictable-npx", "dist", "assets", asset),
+        `asset:${asset}\n`,
+        { mode: 0o600 },
+      );
+    await runtime.repair();
+    expect(await runtime.verify()).toBe(true);
+
+    const runtimeDirectory = join(
+      directory,
+      "state",
+      "runtime",
+      "durable-test",
+    );
+    await writeFile(join(runtimeDirectory, "foreign.txt"), "preserve\n", {
+      mode: 0o600,
+    });
+    await expect(runtime.uninstall()).rejects.toMatchObject({
+      code: "client-config-conflict",
+    });
+    expect(await readFile(join(runtimeDirectory, "foreign.txt"), "utf8")).toBe(
+      "preserve\n",
+    );
+    await rm(join(runtimeDirectory, "foreign.txt"));
+    await runtime.uninstall();
+    await expect(stat(runtimeDirectory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+});
+
+describe("noninteractive config", () => {
+  it("accepts exact cloud fields and rejects embedded credentials", () => {
+    const config = fixtureConfig();
+    expect(parseCliInstallConfig(config)).toMatchObject({
+      installId: "install-test",
+    });
+    expect(() =>
+      parseCliInstallConfig({
+        ...config,
+        apiToken: "credential-canary-never-config",
+      }),
+    ).toThrowError(expect.objectContaining({ code: "input-invalid" }));
+    expect(() =>
+      parseCliInstallConfig({
+        ...config,
+        cloud: {
+          ...config.cloud,
+          endpoint: ["https://", "user", ":", "pass", "@example.com/mcp"].join(
+            "",
+          ),
+        },
+      }),
+    ).toThrowError(expect.objectContaining({ code: "input-invalid" }));
+  });
+
+  it("requires connector declarations and instances to be both empty or matching", () => {
+    const config = fixtureConfig();
+    expect(() =>
+      parseCliInstallConfig({ ...config, connectors: ["gmail"] }),
+    ).toThrowError(expect.objectContaining({ code: "input-invalid" }));
+    expect(() =>
+      parseCliInstallConfig({
+        ...config,
+        connectorConfigs: [
+          {
+            connectorInstanceId: "gmail-1",
+            kind: "gmail",
+            source: "gmail",
+            spaceKey: "space-1",
+            clientId: "public-client",
+            userId: "me",
+            labelId: "INBOX",
+          },
+        ],
+      }),
+    ).toThrowError(expect.objectContaining({ code: "input-invalid" }));
+  });
+});
+
+function fixtureConfig() {
+  return {
+    format: "memory-cortex/cli-config",
+    version: 1,
+    installId: "install-test",
+    profile: "cloud-native",
+    spaceDisplayNames: ["Primary"],
+    connectors: [],
+    clients: ["generic-mcp"],
+    cloud: {
+      accountId: "a".repeat(32),
+      accessDomain: "memory.example.com",
+      accessIssuer: "https://team.cloudflareaccess.com/",
+      embeddingModel: "@cf/baai/bge-m3",
+      endpoint: "https://memory.example.com/mcp",
+      extractionModel: "@cf/meta/llama-3.2-3b-instruct",
+      resourcePrefix: "memory-cortex",
+      vectorDimensions: 1024,
+    },
+  } as const;
+}
+
+function encoded(exitCode: number, value: unknown): ChildProcessResult {
+  return { exitCode, stdout: new TextEncoder().encode(JSON.stringify(value)) };
+}

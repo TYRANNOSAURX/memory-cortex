@@ -1,0 +1,33 @@
+{
+  "name": "@memory-cortex/native-app-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Private supervised-stdio control plane for the native Memory Cortex app",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --root ../.. --config vitest.config.ts packages/native-app-bridge/test",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "@memory-cortex/contracts": "workspace:*",
+    "@memory-cortex/core": "workspace:*",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@memory-cortex/local-runtime": "workspace:*",
+    "@types/node": "22.15.3",
+    "typescript": "5.9.3",
+    "vitest": "4.1.10"
+  }
+}

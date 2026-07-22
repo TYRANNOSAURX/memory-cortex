@@ -1,0 +1,12 @@
+{
+  "id": "req-correct",
+  "version": 1,
+  "result": {
+    "operation": "correct",
+    "status": "applied",
+    "previousFactId": "fact:current",
+    "currentFactId": "fact:corrected",
+    "headRevision": "revision:10",
+    "chainSequence": 10
+  }
+}

@@ -1,0 +1,36 @@
+{
+  ".": [
+    "AuthStateSchema",
+    "CONNECTOR_MANIFEST_VERSION",
+    "CONNECTOR_SDK_SUPPORTED_RANGE",
+    "CONNECTOR_SDK_VERSION",
+    "ConnectorAuthTypeSchema",
+    "ConnectorCapabilitySchema",
+    "ConnectorCheckpointSchema",
+    "ConnectorCompatibilityError",
+    "ConnectorConfigSchema",
+    "ConnectorCursorSchema",
+    "ConnectorJsonValueSchema",
+    "ConnectorManifestSchema",
+    "SecretRefSchema",
+    "SourceConnectorError",
+    "SourceConnectorErrorCodeSchema",
+    "SourceDocSchema",
+    "SourceEventSchema",
+    "SourcePageSchema",
+    "createConnectorInstance",
+    "defineConnector",
+    "parseSourceConnectorFailure",
+    "validateConnectorManifest"
+  ],
+  "./oauth2": [
+    "OAuthCredentialError",
+    "OAuthCredentialManager",
+    "OAuthPkceService"
+  ],
+  "./testing": [
+    "MockConnectorHost",
+    "MockConnectorHostError",
+    "runConnectorConformance"
+  ]
+}

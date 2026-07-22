@@ -1,0 +1,61 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "memory-cortex-cloud-runtime-test",
+  "main": "test/workerd/worker.ts",
+  "compatibility_date": "2026-07-12",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "memory-cortex-cloud-runtime-test",
+      "database_id": "00000000-0000-4000-8000-000000000002",
+    },
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SPACE_BUDGET",
+        "class_name": "MemoryCortexSpaceBudget",
+      },
+      {
+        "name": "SPACE_WRITER",
+        "class_name": "MemoryCortexSpaceBudget",
+      },
+      {
+        "name": "HOOK_SESSION",
+        "class_name": "MemoryCortexHookSession",
+      },
+      {
+        "name": "MCP_SESSION",
+        "class_name": "MemoryCortexMcpSession",
+      },
+    ],
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "MemoryCortexSpaceBudget",
+        "MemoryCortexHookSession",
+        "MemoryCortexMcpSession",
+      ],
+    },
+  ],
+  "r2_buckets": [
+    {
+      "binding": "BACKUPS",
+      "bucket_name": "memory-cortex-cloud-runtime-test",
+    },
+  ],
+  "vars": {
+    "RUNTIME_PROFILE": "exact-only",
+    "EMBEDDINGS_PER_DAY": "100",
+    "REQUESTS_PER_MINUTE": "100",
+    "MUTATIONS_PER_DAY": "100",
+    "ALLOWED_ORIGINS": "[\"https://client.invalid\"]",
+    "INTERNAL_ENVELOPE_KEY": "{\"version\":1,\"keys\":[{\"id\":\"primary\",\"key\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\"}]}",
+    "INTERNAL_ENVELOPE_ACTIVE_KEY_ID": "primary",
+    "CF_ACCESS_ISSUER": "https://synthetic.cloudflareaccess.com",
+    "CF_ACCESS_AUDIENCE": "synthetic-audience",
+    "MEMORY_CORTEX_OWNERSHIP": "memory-cortex:synthetic",
+  },
+}

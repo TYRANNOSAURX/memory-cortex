@@ -1,0 +1,27 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "memory-cortex-durable-adapter-test",
+  "main": "test/workerd/worker.ts",
+  "compatibility_date": "2026-07-12",
+  "d1_databases": [
+    {
+      "binding": "CONTEXT_ATTESTATIONS",
+      "database_name": "memory-cortex-context-attestations-test",
+      "database_id": "00000000-0000-4000-8000-000000000001",
+    },
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "MEMORY_CORTEX_SPACE",
+        "class_name": "MemoryCortexSpaceDurableObject",
+      },
+    ],
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["MemoryCortexSpaceDurableObject"],
+    },
+  ],
+}

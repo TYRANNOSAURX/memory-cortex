@@ -1,0 +1,10 @@
+LICENSE
+README.md
+docs/
+coverage/
+dist/
+node_modules/
+apps/macos/MemoryCortex/.build/
+apps/macos/MemoryCortex/dist/
+packages/cloud-runtime/deployment/*.bundle.mjs
+pnpm-lock.yaml

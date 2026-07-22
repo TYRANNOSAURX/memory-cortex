@@ -1,0 +1,32 @@
+{
+  "id": "req-search",
+  "version": 1,
+  "result": {
+    "items": [
+      {
+        "documentId": "fact:current",
+        "entityId": "entity:project",
+        "title": "hosting",
+        "excerpt": "Use local-first storage",
+        "excerptTruncated": false,
+        "sourceKind": "memory-fact",
+        "provenance": [
+          {
+            "kind": "interactive",
+            "observedAt": "2031-03-04T05:05:00.000Z",
+            "parentFactId": null
+          }
+        ],
+        "provenancePartial": false,
+        "matchKinds": ["exact"],
+        "exactRank": 1,
+        "lexicalScore": 0.95,
+        "semanticRank": null,
+        "semanticSimilarity": null
+      }
+    ],
+    "partial": false,
+    "warnings": [],
+    "headRevision": "revision:9"
+  }
+}

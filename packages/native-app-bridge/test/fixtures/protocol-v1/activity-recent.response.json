@@ -1,0 +1,20 @@
+{
+  "id": "req-activity",
+  "version": 1,
+  "result": {
+    "events": [
+      {
+        "sequence": 9,
+        "kind": "memory.corrected",
+        "factId": "fact:current",
+        "entityId": "entity:project",
+        "path": "/decisions",
+        "attribute": "hosting",
+        "authority": "interactive",
+        "occurredAt": "2031-03-04T05:05:00.000Z"
+      }
+    ],
+    "windowStartSequence": 0,
+    "earlierEventsMayExist": false
+  }
+}

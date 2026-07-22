@@ -1,0 +1,12 @@
+{
+  "id": "req-promote",
+  "version": 1,
+  "result": {
+    "operation": "promote",
+    "status": "applied",
+    "previousFactId": "fact:pending",
+    "currentFactId": "fact:promoted",
+    "headRevision": "revision:10",
+    "chainSequence": 10
+  }
+}

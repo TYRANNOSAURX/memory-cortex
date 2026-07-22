@@ -1,0 +1,26 @@
+{
+  "id": "req-pending",
+  "version": 1,
+  "result": {
+    "candidates": [
+      {
+        "factId": "fact:pending",
+        "entityId": "entity:project",
+        "path": "/observations",
+        "attribute": "region",
+        "valueType": "string",
+        "valueHash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "valuePreview": "Pacific Northwest",
+        "valuePreviewTruncated": false,
+        "authority": "connector",
+        "confidence": 0.82,
+        "validAt": null,
+        "assertedAt": "2031-03-04T04:00:00.000Z",
+        "provenanceKind": "connector",
+        "status": "current",
+        "revision": 8
+      }
+    ],
+    "headRevision": "revision:9"
+  }
+}

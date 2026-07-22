@@ -1,0 +1,14 @@
+{
+  "compatibility.d.ts": "3376800da44939dfa6d0550704cb3ad3de0b5b64db3f4fec3ffdf9680c758f76",
+  "contract.d.ts": "2480eee1dee19ddd8e9a1e644d455c696b5da88e838345a1411070a23c67009a",
+  "definition.d.ts": "b51151ed26aba58d037a4624bdcea7d642aca14f29b1ddaa102cf0918a67c008",
+  "index.d.ts": "dfd008cc65ed514e42f5162e0d7011b23c32473413ea3da5d3781ee8688677df",
+  "instance-provenance.d.ts": "eed8f972f00f95e8d579cc1bc66ad44e1f09ac8c42ed6d94068635d178fc5555",
+  "oauth-credentials.d.ts": "537cda5d7c0cbd909cfbf5a01216c91f4f950a8f3ae16a4dfa51f9f909f002ed",
+  "oauth-pkce.d.ts": "24006529f8ad82c2952045917f63cf44d659583c96a0057d10c21d5bebfacb27",
+  "oauth2.d.ts": "b2cefd185abd07b24311b7348f41bc020f6662f73768c2e487fe919b8db97797",
+  "testing.d.ts": "bf34840aef03803aa08dc7a083ad7659001a7c6e1f5d3b6630e59bac3011fa59",
+  "testing/conformance.d.ts": "d550a2849be004f27ffa68805bd8dfa02aa7d32949013f95486867e03250dbcf",
+  "testing/index.d.ts": "d25a7b23838bee0f310b49a53978a9ffcfb16f60dc3d972de0127aa0d10f1a58",
+  "testing/mock-host.d.ts": "edafc0fa2190adfd166b9d95dd7d695b78c5f90a309092fbc2205780a7a7aac8"
+}

@@ -1,0 +1,65 @@
+{
+  "name": "memory-cortex",
+  "version": "1.0.0",
+  "description": "Plug-and-play Memory Cortex cloud installer and runtime proxy",
+  "license": "Apache-2.0",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "engines": {
+    "node": ">=22.13.0 <23"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "bin": {
+    "memory-cortex": "./dist/bin.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/package-license.mjs prepare && pnpm --filter memory-cortex... --if-present run build",
+    "postpack": "node scripts/package-license.mjs cleanup",
+    "test": "vitest run --config vitest.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json"
+  },
+  "dependencies": {},
+  "optionalDependencies": {
+    "sqlite-vec-darwin-arm64": "0.1.9",
+    "sqlite-vec-darwin-x64": "0.1.9",
+    "sqlite-vec-linux-arm64": "0.1.9",
+    "sqlite-vec-linux-x64": "0.1.9",
+    "sqlite-vec-windows-x64": "0.1.9"
+  },
+  "devDependencies": {
+    "@memory-cortex/adapters-codex-cli": "workspace:*",
+    "@memory-cortex/adapters-local-vector": "workspace:*",
+    "@memory-cortex/adapters-ollama": "workspace:*",
+    "@memory-cortex/adapters-openai-compatible": "workspace:*",
+    "@memory-cortex/adapters-os-credentials": "workspace:*",
+    "@memory-cortex/cloud-runtime": "workspace:*",
+    "@memory-cortex/connector-host": "workspace:*",
+    "@memory-cortex/connector-sdk": "workspace:*",
+    "@memory-cortex/connectors-gmail": "workspace:*",
+    "@memory-cortex/connectors-graph": "workspace:*",
+    "@memory-cortex/connectors-imap": "workspace:*",
+    "@memory-cortex/contracts": "workspace:*",
+    "@memory-cortex/core": "workspace:*",
+    "@memory-cortex/hooks": "workspace:*",
+    "@memory-cortex/installer": "workspace:*",
+    "@memory-cortex/local-backup": "workspace:*",
+    "@memory-cortex/local-connector-runtime": "workspace:*",
+    "@memory-cortex/local-hooks": "workspace:*",
+    "@memory-cortex/local-runtime": "workspace:*",
+    "@memory-cortex/mcp": "workspace:*",
+    "@memory-cortex/native-app-bridge": "workspace:*",
+    "@types/node": "22.15.3",
+    "esbuild": "0.28.1",
+    "sqlite-vec": "0.1.9",
+    "typescript": "5.9.3",
+    "vitest": "4.1.10"
+  }
+}

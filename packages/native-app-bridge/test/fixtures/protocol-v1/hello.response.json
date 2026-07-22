@@ -1,0 +1,25 @@
+{
+  "id": "req-hello",
+  "version": 1,
+  "result": {
+    "protocol": "memory-cortex/native-app",
+    "protocolVersion": 1,
+    "bridgeVersion": "1.0.0",
+    "profile": "exact-only",
+    "spaces": [
+      { "spaceHandle": "space-1", "displayName": "Personal" },
+      { "spaceHandle": "space-2", "displayName": "Studio" }
+    ],
+    "capabilities": [
+      "spaces.sessions",
+      "system.summary",
+      "activity.recent",
+      "memories.read",
+      "memories.versioned-write",
+      "review.pending",
+      "hygiene.preview",
+      "hygiene.atomic-single-fact"
+    ],
+    "limitations": ["live-processing-unavailable", "atomic-merge-unavailable"]
+  }
+}

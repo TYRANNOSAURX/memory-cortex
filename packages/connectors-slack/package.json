@@ -1,0 +1,33 @@
+{
+  "name": "@memory-cortex/connectors-slack",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Slack conversations and threads connector for Memory Cortex",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.13.0 <23"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --root ../.. --config vitest.config.ts packages/connectors-slack/test",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "@memory-cortex/connector-sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vitest": "4.1.10"
+  }
+}

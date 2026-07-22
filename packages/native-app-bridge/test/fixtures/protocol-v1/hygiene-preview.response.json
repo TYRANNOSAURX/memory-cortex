@@ -1,0 +1,57 @@
+{
+  "id": "req-hygiene-preview",
+  "version": 1,
+  "result": {
+    "proposalId": "proposal:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+    "action": "merge",
+    "createdAt": "2031-03-04T05:06:07.000Z",
+    "baseRevision": "revision:9",
+    "affectedFactIds": ["fact:duplicate", "fact:current"],
+    "commitSupported": false,
+    "commitBlockCode": "merge-requires-atomic-ledger-command",
+    "stale": false,
+    "before": [
+      {
+        "factId": "fact:duplicate",
+        "entityId": "entity:duplicate",
+        "path": "/decisions",
+        "attribute": "hosting",
+        "valueType": "string",
+        "valueHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "valuePreview": "Use local-first storage",
+        "valuePreviewTruncated": false,
+        "authority": "connector",
+        "confidence": 0.8,
+        "validAt": null,
+        "assertedAt": "2031-03-04T04:00:00.000Z",
+        "provenanceKind": "connector",
+        "status": "current",
+        "revision": 8
+      },
+      {
+        "factId": "fact:current",
+        "entityId": "entity:project",
+        "path": "/decisions",
+        "attribute": "hosting",
+        "valueType": "string",
+        "valueHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "valuePreview": "Use local-first storage",
+        "valuePreviewTruncated": false,
+        "authority": "interactive",
+        "confidence": 1,
+        "validAt": null,
+        "assertedAt": "2031-03-04T05:05:00.000Z",
+        "provenanceKind": "interactive",
+        "status": "current",
+        "revision": 9
+      }
+    ],
+    "after": {
+      "kind": "merge",
+      "atomicLedgerCommandRequired": true,
+      "sourceFactId": "fact:duplicate",
+      "targetFactId": "fact:current"
+    },
+    "confirmationToken": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+  }
+}

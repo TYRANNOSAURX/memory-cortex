@@ -1,0 +1,24 @@
+{
+  "id": "req-hygiene-proposal",
+  "version": 1,
+  "result": {
+    "proposalId": "proposal:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+    "action": "retract",
+    "createdAt": "2031-03-04T05:06:07.000Z",
+    "baseRevision": "revision:9",
+    "affectedFactIds": ["fact:duplicate", "fact:current"],
+    "commitSupported": true,
+    "duplicateProof": {
+      "retained": {
+        "factId": "fact:current",
+        "revision": 9,
+        "valueHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "retracted": {
+        "factId": "fact:duplicate",
+        "revision": 8,
+        "valueHash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  }
+}

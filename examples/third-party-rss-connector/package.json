@@ -1,0 +1,39 @@
+{
+  "name": "memory-cortex-connector-rss-feed",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Clean-room RSS 2.0 and Atom feed connector for the public Memory Cortex connector SDK",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.13.0 <23"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:live": "npm run build && RSS_LIVE=1 node --test test/live.test.mjs",
+    "lint": "eslint src test --max-warnings 0",
+    "format": "prettier --write package.json tsconfig.json README.md src test",
+    "format:check": "prettier --check package.json tsconfig.json README.md src test"
+  },
+  "dependencies": {
+    "@memory-cortex/connector-sdk": "^1.0.0"
+  },
+  "devDependencies": {
+    "eslint": "9.39.2",
+    "prettier": "3.9.0",
+    "typescript": "5.9.3"
+  }
+}

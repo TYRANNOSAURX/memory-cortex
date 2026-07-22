@@ -1,0 +1,43 @@
+{
+  "id": "req-summary",
+  "version": 1,
+  "result": {
+    "updatedAt": "2031-03-04T05:06:07.000Z",
+    "space": { "displayName": "Personal" },
+    "runtime": {
+      "profile": "exact-only",
+      "semantic": false,
+      "reconciliationRequired": false
+    },
+    "health": {
+      "protocolVersion": 1,
+      "status": "healthy",
+      "components": [
+        { "name": "sqlite", "status": "healthy", "code": "sqlite-available" },
+        { "name": "ledger", "status": "healthy", "code": "ledger-available" }
+      ]
+    },
+    "indexes": {
+      "protocolVersion": 1,
+      "status": "ready",
+      "lexical": { "status": "ready", "code": "lexical-ready" },
+      "vector": null,
+      "code": "indexes-ready-exact"
+    },
+    "ledger": {
+      "head": { "sequence": 9, "revision": "revision:9", "hash": "hash:9" },
+      "counts": {
+        "factVersions": 5,
+        "currentMemories": 3,
+        "pendingReview": 1,
+        "retractedMemories": 1
+      },
+      "countsPartial": false
+    },
+    "observation": {
+      "mode": "recent-ledger-only",
+      "liveProcessingAvailable": false,
+      "activeMcpSessions": null
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "memory-cortex-edge",
+  "main": "src/edge-entry.ts",
+  "compatibility_date": "2026-07-12",
+  "workers_dev": true,
+  "services": [
+    {
+      "binding": "CORE",
+      "service": "memory-cortex-core",
+    },
+  ],
+  "vars": {
+    "CF_ACCESS_ISSUER": "https://REPLACE_WITH_TEAM.cloudflareaccess.com",
+    "CF_ACCESS_AUDIENCE": "REPLACE_WITH_ACCESS_AUD_TAG",
+    "INTERNAL_ENVELOPE_ACTIVE_KEY_ID": "primary",
+    "MEMORY_CORTEX_OWNERSHIP": "REPLACE_WITH_OWNERSHIP_TAG",
+  },
+}

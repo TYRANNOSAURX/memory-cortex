@@ -1,0 +1,123 @@
+[
+  {
+    "id": "req-hello",
+    "version": 1,
+    "method": "hello",
+    "params": { "supportedVersions": [1] }
+  },
+  {
+    "id": "req-open",
+    "version": 1,
+    "method": "spaces.open",
+    "params": { "spaceHandle": "space-1" }
+  },
+  {
+    "id": "req-close",
+    "version": 1,
+    "method": "spaces.close",
+    "spaceSession": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "params": {}
+  },
+  {
+    "id": "req-summary",
+    "version": 1,
+    "method": "system.summary",
+    "spaceSession": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "params": {}
+  },
+  {
+    "id": "req-activity",
+    "version": 1,
+    "method": "activity.recent",
+    "spaceSession": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "params": { "limit": 20 }
+  },
+  {
+    "id": "req-list",
+    "version": 1,
+    "method": "memory.list",
+    "spaceSession": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "params": { "limit": 40, "filters": { "status": "current" } }
+  },
+  {
+    "id": "req-search",
+    "version": 1,
+    "method": "memory.search",
+    "spaceSession": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "params": {
+      "query": "project decision",
+      "limit": 20,
+      "includeProvenance": true
+    }
+  },
+  {
+    "id": "req-detail",
+    "version": 1,
+    "method": "memory.detail",
+    "spaceSession": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "params": { "factId": "fact:current" }
+  },
+  {
+    "id": "req-pending",
+    "version": 1,
+    "method": "review.pending",
+    "spaceSession": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "params": { "limit": 20 }
+  },
+  {
+    "id": "req-promote",
+    "version": 1,
+    "method": "memory.promote",
+    "spaceSession": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "params": { "factId": "fact:pending", "expectedRevision": "revision:9" }
+  },
+  {
+    "id": "req-correct",
+    "version": 1,
+    "method": "memory.correct",
+    "spaceSession": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "params": {
+      "factId": "fact:current",
+      "expectedRevision": "revision:9",
+      "value": { "type": "string", "value": "Corrected value" },
+      "confidence": 1
+    }
+  },
+  {
+    "id": "req-retract",
+    "version": 1,
+    "method": "memory.retract",
+    "spaceSession": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "params": {
+      "factId": "fact:current",
+      "expectedRevision": "revision:9",
+      "reason": "No longer accurate"
+    }
+  },
+  {
+    "id": "req-hygiene-scan",
+    "version": 1,
+    "method": "hygiene.propose",
+    "spaceSession": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "params": { "action": "scan", "limit": 20 }
+  },
+  {
+    "id": "req-hygiene-preview",
+    "version": 1,
+    "method": "hygiene.preview",
+    "spaceSession": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "params": {
+      "proposalId": "proposal:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+    }
+  },
+  {
+    "id": "req-hygiene-commit",
+    "version": 1,
+    "method": "hygiene.commit",
+    "spaceSession": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "params": {
+      "proposalId": "proposal:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+      "confirmationToken": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+    }
+  }
+]

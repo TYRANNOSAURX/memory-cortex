@@ -1,0 +1,49 @@
+{
+  "name": "memory-cortex-workspace",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Self-hosted long-term memory for MCP agents",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0 <23"
+  },
+  "packageManager": "pnpm@10.32.1",
+  "scripts": {
+    "build": "pnpm -r --if-present build",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "lint": "eslint . --max-warnings 0",
+    "lint:boundaries": "eslint 'packages/{core,contracts,connector-sdk,connectors-*}/**/*.{ts,tsx,mts,cts}' 'examples/connector-template/**/*.{ts,mts,mjs}' --no-error-on-unmatched-pattern --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run --config vitest.config.ts --passWithNoTests",
+    "test:workerd": "pnpm --filter @memory-cortex/adapters-cloudflare test:workerd && pnpm --filter @memory-cortex/cloud-runtime test:workerd",
+    "test:cloud-runtime": "pnpm --filter @memory-cortex/cloud-runtime test:migrations && pnpm --filter @memory-cortex/cloud-runtime test:deployment",
+    "test:package": "node scripts/acceptance/package-smoke.mjs",
+    "test:local-offline": "node scripts/acceptance/local-offline-smoke.mjs",
+    "test:mcp-clients": "node scripts/acceptance/mcp-client-smoke.mjs",
+    "test:phase36-upgrade": "node scripts/acceptance/phase36-upgrade-rehearsal.mjs && vitest run --config vitest.config.ts packages/core/test/phase36-backup-compatibility.test.ts packages/mcp/test/phase36-version-negotiation.test.ts packages/adapters-local-vector/test/phase36-model-generation.test.ts",
+    "test:phase42-rc": "node scripts/acceptance/phase42-release-candidate.mjs",
+    "bench:phase36": "node --expose-gc scripts/benchmarks/phase36-capacity-cost.mjs",
+    "test:local-backup-memory": "node --expose-gc scripts/acceptance/local-backup-bounded-memory.mjs",
+    "test:connector-sdk-package": "node scripts/acceptance/connector-sdk-package.mjs",
+    "test:release-packages": "node scripts/acceptance/release-package-artifacts.mjs",
+    "test:contracts": "vitest run --config vitest.contracts.config.ts --passWithNoTests",
+    "docs:links": "node scripts/check-markdown-links.mjs",
+    "zero-trace": ".github/scripts/zero-trace.sh",
+    "zero-trace:test": ".github/scripts/test-zero-trace.sh",
+    "scan:secrets": ".github/scripts/scan-secrets.sh",
+    "audit:dependencies": "pnpm audit --audit-level high",
+    "audit:licenses": "node .github/scripts/license-audit.mjs",
+    "audit:public": "pnpm docs:links && pnpm zero-trace:test && pnpm zero-trace && pnpm scan:secrets && pnpm audit:dependencies && pnpm audit:licenses",
+    "ci": "pnpm lint && pnpm lint:boundaries && pnpm build && pnpm typecheck && pnpm test && pnpm test:workerd && pnpm test:cloud-runtime && pnpm test:contracts && pnpm test:phase36-upgrade && pnpm test:local-offline && pnpm test:mcp-clients && pnpm test:local-backup-memory && pnpm test:connector-sdk-package && pnpm test:package && pnpm test:release-packages && pnpm docs:links && pnpm zero-trace:test && pnpm zero-trace && pnpm audit:dependencies && pnpm audit:licenses && pnpm format:check"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.2",
+    "eslint": "9.39.2",
+    "prettier": "3.9.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.63.0",
+    "vitest": "4.1.10"
+  }
+}

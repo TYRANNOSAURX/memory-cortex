@@ -1,0 +1,47 @@
+{
+  "fixture": "memory-cortex/core-backup-v1",
+  "createdBy": "format-anchor-not-prior-release",
+  "spaceId": "phase36-fixture-space",
+  "keys": {
+    "body": "memory-cortex/backups/v1/706861736533362d666978747572652d7370616365/objects/706861736533362d6261636b75702d7631.ledger.ndjson",
+    "manifest": "memory-cortex/backups/v1/706861736533362d666978747572652d7370616365/manifests/706861736533362d6261636b75702d7631.json",
+    "latest": "memory-cortex/backups/v1/706861736533362d666978747572652d7370616365/latest.json"
+  },
+  "objects": [
+    {
+      "key": "memory-cortex/backups/v1/706861736533362d666978747572652d7370616365/objects/706861736533362d6261636b75702d7631.ledger.ndjson",
+      "size": 266,
+      "checksum": "sha256:5a42c4f55fd3e29867a504199b06b00457cf8f865414d6692df0e5f0e21a1150",
+      "contentType": "application/x-ndjson",
+      "createdAt": "2032-03-04T05:06:07.000Z",
+      "metadata": {
+        "format": "memory-cortex-ledger-v1",
+        "backupId": "phase36-backup-v1",
+        "logicalChecksum": "sha256:5a42c4f55fd3e29867a504199b06b00457cf8f865414d6692df0e5f0e21a1150"
+      },
+      "base64": "eyJ0eXBlIjoibWVtb3J5LWNvcnRleC1iYWNrdXAtaGVhZGVyIiwiZm9ybWF0VmVyc2lvbiI6MSwiYmFja3VwSWQiOiJwaGFzZTM2LWJhY2t1cC12MSIsInNwYWNlSWQiOiJwaGFzZTM2LWZpeHR1cmUtc3BhY2UiLCJzbmFwc2hvdCI6eyJyZXZpc2lvbiI6bnVsbCwic2VxdWVuY2UiOjAsImNoYWluSGVhZCI6bnVsbH19CnsidHlwZSI6Im1lbW9yeS1jb3J0ZXgtYmFja3VwLWZvb3RlciIsInJlY29yZHMiOjAsImxhc3RTZXF1ZW5jZSI6MCwiY2hhaW5IZWFkIjpudWxsfQo="
+    },
+    {
+      "key": "memory-cortex/backups/v1/706861736533362d666978747572652d7370616365/manifests/706861736533362d6261636b75702d7631.json",
+      "size": 685,
+      "checksum": "sha256:9806705df8f757f2283e86d86806640ccf9bed5344be73458c18e47d8f046cf2",
+      "contentType": "application/json",
+      "createdAt": "2032-03-04T05:06:07.000Z",
+      "metadata": {
+        "format": "memory-cortex-backup-manifest-v1"
+      },
+      "base64": "eyJ0eXBlIjoibWVtb3J5LWNvcnRleC1iYWNrdXAtbWFuaWZlc3QiLCJmb3JtYXRWZXJzaW9uIjoxLCJzcGFjZUlkIjoicGhhc2UzNi1maXh0dXJlLXNwYWNlIiwic25hcHNob3QiOnsicmV2aXNpb24iOm51bGwsInNlcXVlbmNlIjowLCJjaGFpbkhlYWQiOm51bGx9LCJib2R5T2JqZWN0Q2hlY2tzdW0iOiJzaGEyNTY6NWE0MmM0ZjU1ZmQzZTI5ODY3YTUwNDE5OWIwNmIwMDQ1N2NmOGY4NjU0MTRkNjY5MmRmMGU1ZjBlMjFhMTE1MCIsImJvZHlPYmplY3RCeXRlcyI6MjY2LCJ1bmNvbXByZXNzZWRCeXRlcyI6MjY2LCJtYW5pZmVzdCI6eyJmb3JtYXRWZXJzaW9uIjoxLCJiYWNrdXBJZCI6InBoYXNlMzYtYmFja3VwLXYxIiwiY3JlYXRlZEF0IjoiMjAzMi0wMy0wNFQwNTowNjowNy4wMDBaIiwibGVkZ2VyT2JqZWN0S2V5IjoibWVtb3J5LWNvcnRleC9iYWNrdXBzL3YxLzcwNjg2MTczNjUzMzM2MmQ2NjY5Nzg3NDc1NzI2NTJkNzM3MDYxNjM2NS9vYmplY3RzLzcwNjg2MTczNjUzMzM2MmQ2MjYxNjM2Yjc1NzAyZDc2MzEubGVkZ2VyLm5kanNvbiIsImxlZGdlckNoZWNrc3VtIjoic2hhMjU2OjVhNDJjNGY1NWZkM2UyOTg2N2E1MDQxOTliMDZiMDA0NTdjZjhmODY1NDE0ZDY2OTJkZjBlNWYwZTIxYTExNTAiLCJsZWRnZXJSZWNvcmRzIjowLCJjb21wcmVzc2lvbiI6Im5vbmUiLCJjaGFpbkhlYWQiOm51bGx9fQ=="
+    },
+    {
+      "key": "memory-cortex/backups/v1/706861736533362d666978747572652d7370616365/latest.json",
+      "size": 360,
+      "checksum": "sha256:462b93aacddf5893e556fa47fc605c87a47c810f39fa55f344350f1f1d5c3d19",
+      "contentType": "application/json",
+      "createdAt": "2032-03-04T05:06:07.000Z",
+      "metadata": {
+        "format": "memory-cortex-backup-latest-v1"
+      },
+      "base64": "eyJ0eXBlIjoibWVtb3J5LWNvcnRleC1iYWNrdXAtbGF0ZXN0IiwiZm9ybWF0VmVyc2lvbiI6MSwic3BhY2VJZCI6InBoYXNlMzYtZml4dHVyZS1zcGFjZSIsImJhY2t1cElkIjoicGhhc2UzNi1iYWNrdXAtdjEiLCJtYW5pZmVzdE9iamVjdEtleSI6Im1lbW9yeS1jb3J0ZXgvYmFja3Vwcy92MS83MDY4NjE3MzY1MzMzNjJkNjY2OTc4NzQ3NTcyNjUyZDczNzA2MTYzNjUvbWFuaWZlc3RzLzcwNjg2MTczNjUzMzM2MmQ2MjYxNjM2Yjc1NzAyZDc2MzEuanNvbiIsIm1hbmlmZXN0T2JqZWN0Q2hlY2tzdW0iOiJzaGEyNTY6OTgwNjcwNWRmOGY3NTdmMjI4M2U4NmQ4NjgwNjY0MGNjZjliZWQ1MzQ0YmU3MzQ1OGMxOGU0N2Q4ZjA0NmNmMiJ9"
+    }
+  ]
+}
