@@ -33,12 +33,12 @@
     "@memory-cortex/contracts": "workspace:*"
   },
   "devDependencies": {
-    "@types/node": "22.15.3",
+    "@types/node": "26.1.2",
     "@types/react": "19.2.17",
     "@types/react-dom": "19.2.3",
-    "@vitejs/plugin-react": "6.0.3",
-    "react": "19.2.7",
-    "react-dom": "19.2.7",
+    "@vitejs/plugin-react": "6.0.4",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
     "typescript": "5.9.3",
     "vite": "8.1.5",
     "vitest": "4.1.10"

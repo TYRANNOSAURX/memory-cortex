@@ -44,11 +44,11 @@
     "@memory-cortex/runtime-common": "workspace:*"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "0.18.7",
-    "@cloudflare/workers-types": "5.20260722.1",
+    "@cloudflare/vitest-pool-workers": "0.19.0",
+    "@cloudflare/workers-types": "5.20260729.1",
     "esbuild": "0.28.1",
     "typescript": "5.9.3",
     "vitest": "4.1.10",
-    "wrangler": "4.113.0"
+    "wrangler": "4.115.0"
   }
 }

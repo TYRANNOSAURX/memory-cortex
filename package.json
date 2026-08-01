@@ -39,11 +39,11 @@
     "ci": "pnpm lint && pnpm lint:boundaries && pnpm build && pnpm typecheck && pnpm test && pnpm test:workerd && pnpm test:cloud-runtime && pnpm test:contracts && pnpm test:phase36-upgrade && pnpm test:local-offline && pnpm test:mcp-clients && pnpm test:local-backup-memory && pnpm test:connector-sdk-package && pnpm test:package && pnpm test:release-packages && pnpm docs:links && pnpm zero-trace:test && pnpm zero-trace && pnpm audit:dependencies && pnpm audit:licenses && pnpm format:check"
   },
   "devDependencies": {
-    "@eslint/js": "9.39.2",
-    "eslint": "9.39.2",
-    "prettier": "3.9.0",
+    "@eslint/js": "10.0.1",
+    "eslint": "10.8.0",
+    "prettier": "3.9.6",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.63.0",
+    "typescript-eslint": "8.65.0",
     "vitest": "4.1.10"
   }
 }
