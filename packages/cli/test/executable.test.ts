@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import {
   chmod,
   mkdir,
@@ -5,6 +6,7 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,6 +35,56 @@ const TEST_RUNTIME = Object.freeze({
   runtimeCommand: "/usr/bin/node",
   runtimeScript: "/opt/memory-cortex/runtime/bin.js",
 });
+const HOOK_EVENTS = [
+  "SessionStart",
+  "UserPromptSubmit",
+  "PreCompact",
+  "SessionEnd",
+] as const;
+type HookEvent = (typeof HOOK_EVENTS)[number];
+
+function currentHook(
+  runtimeCommand: string,
+  installId: string = "install-test",
+  runtimeScript: string = TEST_RUNTIME.runtimeScript,
+  spaceKey: string = "space-1",
+): Record<string, unknown> {
+  return {
+    type: "command",
+    command: `"${runtimeCommand}" "${runtimeScript}" hook --install-id ${installId} --space ${spaceKey}`,
+    timeout: 5,
+  };
+}
+
+function legacyHook(
+  runtimeCommand: string,
+  event: HookEvent,
+  installId = "install-test",
+  runtimeScript = TEST_RUNTIME.runtimeScript,
+  spaceKey = "space-1",
+): Record<string, unknown> {
+  return {
+    type: "command",
+    command: runtimeCommand,
+    args: [
+      runtimeScript,
+      "hook",
+      "--install-id",
+      installId,
+      "--space",
+      spaceKey,
+    ],
+    ...(event === "SessionEnd" ? { async: true } : {}),
+    timeout: event === "SessionEnd" ? 1 : 5,
+  };
+}
+
+function zombieHook(
+  runtimeCommand: string,
+  timeout: number,
+): Record<string, unknown> {
+  return { type: "command", command: runtimeCommand, timeout };
+}
 afterEach(async () => {
   await Promise.all(
     roots.splice(0).map((path) => rm(path, { force: true, recursive: true })),
@@ -232,6 +284,7 @@ class ClientRunner implements ChildProcessRunner {
   throwAfterMutation = false;
   failNextAdd = false;
   omitTransport = false;
+  afterMutation?: ((request: ChildProcessRequest) => Promise<void>) | undefined;
 
   constructor(readonly claudeConfigPath?: string) {}
 
@@ -280,6 +333,7 @@ class ClientRunner implements ChildProcessRunner {
         args[2] ?? "",
         args[4] ?? TEST_RUNTIME.runtimeCommand,
       );
+      await this.afterMutation?.(request);
       if (this.throwAfterMutation) throw new Error("lost process result");
     }
     if (request.command === "claude" && args[1] === "add") {
@@ -289,6 +343,7 @@ class ClientRunner implements ChildProcessRunner {
         args[6] ?? TEST_RUNTIME.runtimeCommand,
       );
       await this.#writeClaudeConfig();
+      await this.afterMutation?.(request);
       if (this.throwAfterMutation) throw new Error("lost process result");
     }
     if (request.command === "codex" && args[1] === "remove") {
@@ -394,13 +449,33 @@ describe("structural client registration", () => {
     >;
     expect(installed["theme"]).toBe("dark");
     expect(JSON.stringify(installed)).toContain("other-hook");
-    expect(
-      JSON.stringify(installed).match(/"command":"\/usr\/bin\/node"/g),
-    ).toHaveLength(4);
-    expect(JSON.stringify(installed)).toContain(
-      '"args":["/opt/memory-cortex/runtime/bin.js","hook","--install-id","install-test","--space","space-1"]',
-    );
-    expect(JSON.stringify(installed)).toContain('"async":true,"timeout":1');
+    const installedHooks = installed["hooks"] as Record<
+      string,
+      { hooks: Record<string, unknown>[] }[]
+    >;
+    for (const event of [
+      "SessionStart",
+      "UserPromptSubmit",
+      "PreCompact",
+      "SessionEnd",
+    ]) {
+      const ownedHook = installedHooks[event]?.find(
+        (entry) =>
+          entry.hooks[0]?.["command"] ===
+          '"/usr/bin/node" "/opt/memory-cortex/runtime/bin.js" hook --install-id install-test --space space-1',
+      )?.hooks[0];
+      expect(ownedHook).toEqual({
+        type: "command",
+        command:
+          '"/usr/bin/node" "/opt/memory-cortex/runtime/bin.js" hook --install-id install-test --space space-1',
+        timeout: 5,
+      });
+      expect(Object.keys(ownedHook ?? {}).sort()).toEqual([
+        "command",
+        "timeout",
+        "type",
+      ]);
+    }
     expect(await readFile(instructions, "utf8")).toContain(
       "# Existing instructions",
     );
@@ -420,9 +495,13 @@ describe("structural client registration", () => {
     };
     await expect(verifyClientRegistrations(healthOptions)).resolves.toBe(true);
     const tampered = structuredClone(installed) as {
-      hooks: { SessionEnd: { hooks: { async?: boolean }[] }[] };
+      hooks: { SessionEnd: { hooks: Record<string, unknown>[] }[] };
     };
-    delete tampered.hooks.SessionEnd[0]?.hooks[0]?.async;
+    const sessionEnd = tampered.hooks.SessionEnd.find(
+      (entry) => entry.hooks[0]?.["timeout"] === 5,
+    )?.hooks[0];
+    if (sessionEnd === undefined) throw new Error("missing SessionEnd hook");
+    sessionEnd["async"] = true;
     await writeFile(settings, JSON.stringify(tampered), { mode: 0o600 });
     await expect(verifyClientRegistrations(healthOptions)).resolves.toBe(false);
     await writeFile(settings, JSON.stringify(installed), { mode: 0o600 });
@@ -453,6 +532,514 @@ describe("structural client registration", () => {
     expect(await readFile(instructions, "utf8")).toBe(
       "# Existing instructions\n\nKeep this.\n",
     );
+  });
+
+  it("sweeps receipt-corroborated stripped zombies without touching foreign hooks", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const options = {
+      installId: "install-test",
+      clients: ["claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath: join(directory, "install-test.clients.json"),
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(options);
+    const settings = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as {
+      hooks: Record<string, { hooks: Record<string, unknown>[] }[]>;
+    };
+    settings.hooks["SessionStart"]?.unshift({
+      hooks: [{ type: "command", command: "/usr/bin/foreign-hook" }],
+    });
+    for (const event of HOOK_EVENTS) {
+      const entries = settings.hooks[event];
+      const index = entries?.findIndex((entry) =>
+        String(entry.hooks[0]?.["command"]).includes(
+          "--install-id install-test",
+        ),
+      );
+      if (entries === undefined || index === undefined || index < 0)
+        throw new Error(`missing ${event} hook`);
+      entries[index] = {
+        hooks: [
+          zombieHook(
+            TEST_RUNTIME.runtimeCommand,
+            event === "SessionEnd" ? 1 : 5,
+          ),
+        ],
+      };
+    }
+    await writeFile(claudeSettingsPath, JSON.stringify(settings), {
+      mode: 0o600,
+    });
+
+    await registerClients(options);
+
+    const converged = JSON.parse(
+      await readFile(claudeSettingsPath, "utf8"),
+    ) as typeof settings;
+    for (const event of HOOK_EVENTS) {
+      const commands =
+        converged.hooks[event]?.map((entry) => entry.hooks[0]?.["command"]) ??
+        [];
+      expect(
+        commands.filter(
+          (command) =>
+            command === currentHook(TEST_RUNTIME.runtimeCommand)["command"],
+        ),
+      ).toHaveLength(1);
+      expect(commands).not.toContain(TEST_RUNTIME.runtimeCommand);
+    }
+    expect(JSON.stringify(converged)).toContain("/usr/bin/foreign-hook");
+  });
+
+  it("migrates exact legacy hooks to one current entry per event", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const options = {
+      installId: "install-test",
+      clients: ["claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath: join(directory, "install-test.clients.json"),
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(options);
+    const settings = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as {
+      hooks: Record<string, { hooks: Record<string, unknown>[] }[]>;
+    };
+    for (const event of HOOK_EVENTS) {
+      settings.hooks[event] = [
+        { hooks: [legacyHook(TEST_RUNTIME.runtimeCommand, event)] },
+      ];
+    }
+    await writeFile(claudeSettingsPath, JSON.stringify(settings), {
+      mode: 0o600,
+    });
+
+    await expect(registerClients(options)).resolves.toBeUndefined();
+
+    const converged = JSON.parse(
+      await readFile(claudeSettingsPath, "utf8"),
+    ) as typeof settings;
+    for (const event of HOOK_EVENTS) {
+      expect(converged.hooks[event]).toEqual([
+        { hooks: [currentHook(TEST_RUNTIME.runtimeCommand)] },
+      ]);
+    }
+  });
+
+  it("repairs current-format hooks with the field-observed stale SessionEnd timeout", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const options = {
+      installId: "install-test",
+      clients: ["claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath: join(directory, "install-test.clients.json"),
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(options);
+    const settings = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as {
+      hooks: Record<string, { hooks: Record<string, unknown>[] }[]>;
+    };
+    for (const event of HOOK_EVENTS) {
+      settings.hooks[event] = [
+        {
+          hooks: [
+            {
+              ...currentHook(TEST_RUNTIME.runtimeCommand),
+              timeout: event === "SessionEnd" ? 1 : 5,
+            },
+          ],
+        },
+      ];
+    }
+    await writeFile(claudeSettingsPath, JSON.stringify(settings), {
+      mode: 0o600,
+    });
+
+    await expect(registerClients(options)).resolves.toBeUndefined();
+
+    const converged = JSON.parse(
+      await readFile(claudeSettingsPath, "utf8"),
+    ) as typeof settings;
+    for (const event of HOOK_EVENTS) {
+      expect(converged.hooks[event]).toEqual([
+        { hooks: [currentHook(TEST_RUNTIME.runtimeCommand)] },
+      ]);
+    }
+  });
+
+  it("conflicts on a current-format command claimed by this install but a different runtime", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const instructionPath = join(directory, "CLAUDE.md");
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const options = {
+      installId: "install-test",
+      clients: ["claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath: join(directory, "install-test.clients.json"),
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      instructionPath,
+      ...TEST_RUNTIME,
+    };
+    const healthOptions = {
+      ...options,
+      spaces: [{ key: "space-1" }] as const,
+    };
+    await registerClients(options);
+    await expect(verifyClientRegistrations(healthOptions)).resolves.toBe(true);
+    const settings = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as {
+      hooks: Record<string, { hooks: Record<string, unknown>[] }[]>;
+    };
+    settings.hooks["SessionStart"] = [
+      {
+        hooks: [
+          currentHook(
+            "/other/node",
+            "install-test",
+            "/other/script",
+            "space-2",
+          ),
+        ],
+      },
+    ];
+    const before = `${JSON.stringify(settings)}\n`;
+    await writeFile(claudeSettingsPath, before, { mode: 0o600 });
+
+    await expect(verifyClientRegistrations(healthOptions)).resolves.toBe(false);
+    await expect(registerClients(options)).rejects.toMatchObject({
+      code: "client-config-conflict",
+    });
+    expect(await readFile(claudeSettingsPath, "utf8")).toBe(before);
+  });
+
+  it("preserves a peer install's current-format command without treating it as our claim", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const options = {
+      installId: "install-test",
+      clients: ["claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath: join(directory, "install-test.clients.json"),
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(options);
+    const settings = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as {
+      hooks: Record<string, { hooks: Record<string, unknown>[] }[]>;
+    };
+    const peer = {
+      hooks: [currentHook("/other/node", "peer-install", "/other/script")],
+    };
+    settings.hooks["SessionStart"]?.unshift(peer);
+    await writeFile(claudeSettingsPath, JSON.stringify(settings), {
+      mode: 0o600,
+    });
+
+    await expect(registerClients(options)).resolves.toBeUndefined();
+
+    const converged = JSON.parse(
+      await readFile(claudeSettingsPath, "utf8"),
+    ) as typeof settings;
+    expect(converged.hooks["SessionStart"]).toContainEqual(peer);
+    expect(
+      converged.hooks["SessionStart"]?.filter(
+        (entry) =>
+          entry.hooks[0]?.["command"] ===
+          currentHook(TEST_RUNTIME.runtimeCommand)["command"],
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("preserves a peer hook whose quoted runtime path contains our install argument", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const options = {
+      installId: "install-test",
+      clients: ["claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath: join(directory, "install-test.clients.json"),
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(options);
+    const settings = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as {
+      hooks: Record<string, { hooks: Record<string, unknown>[] }[]>;
+    };
+    const peer = {
+      hooks: [
+        currentHook(
+          "/other/node --install-id install-test runtime",
+          "peer-install",
+          "/other/script",
+        ),
+      ],
+    };
+    settings.hooks["SessionStart"]?.unshift(peer);
+    await writeFile(claudeSettingsPath, JSON.stringify(settings), {
+      mode: 0o600,
+    });
+
+    await expect(registerClients(options)).resolves.toBeUndefined();
+
+    const converged = JSON.parse(
+      await readFile(claudeSettingsPath, "utf8"),
+    ) as typeof settings;
+    expect(converged.hooks["SessionStart"]).toContainEqual(peer);
+    expect(
+      converged.hooks["SessionStart"]?.filter(
+        (entry) =>
+          entry.hooks[0]?.["command"] ===
+          currentHook(TEST_RUNTIME.runtimeCommand)["command"],
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("rejects an uncorroborated foreign bare-runtime hook without deleting it", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const original = `${JSON.stringify({
+      hooks: {
+        SessionStart: [{ hooks: [zombieHook(TEST_RUNTIME.runtimeCommand, 5)] }],
+      },
+    })}\n`;
+    await writeFile(claudeSettingsPath, original, { mode: 0o600 });
+
+    await expect(
+      registerClients({
+        installId: "install-test",
+        clients: ["claude-code"],
+        spaces: [{ key: "space-1", displayName: "Primary" }],
+        runner: new ClientRunner(claudeMcpConfigPath),
+        receiptPath: join(directory, "install-test.clients.json"),
+        claudeMcpConfigPath,
+        claudeSettingsPath,
+        ...TEST_RUNTIME,
+      }),
+    ).rejects.toMatchObject({ code: "client-config-conflict" });
+    expect(await readFile(claudeSettingsPath, "utf8")).toBe(original);
+  });
+
+  it.each([
+    [
+      "wrong space",
+      [
+        TEST_RUNTIME.runtimeScript,
+        "hook",
+        "--install-id",
+        "install-test",
+        "--space",
+        "space-2",
+      ],
+    ],
+    [
+      "extra argument",
+      [
+        TEST_RUNTIME.runtimeScript,
+        "hook",
+        "--install-id",
+        "install-test",
+        "--space",
+        "space-1",
+        "--extra",
+      ],
+    ],
+    [
+      "reordered",
+      [
+        TEST_RUNTIME.runtimeScript,
+        "hook",
+        "--space",
+        "space-1",
+        "--install-id",
+        "install-test",
+      ],
+    ],
+  ])(
+    "conflicts on a loose legacy claim with %s and preserves bytes",
+    async (_name, args) => {
+      const directory = await root();
+      const claudeMcpConfigPath = join(directory, ".claude.json");
+      const claudeSettingsPath = join(directory, "settings.json");
+      const runner = new ClientRunner(claudeMcpConfigPath);
+      const options = {
+        installId: "install-test",
+        clients: ["claude-code"] as const,
+        spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+        runner,
+        receiptPath: join(directory, "install-test.clients.json"),
+        claudeMcpConfigPath,
+        claudeSettingsPath,
+        ...TEST_RUNTIME,
+      };
+      await registerClients(options);
+      const settings = JSON.parse(
+        await readFile(claudeSettingsPath, "utf8"),
+      ) as {
+        hooks: Record<string, { hooks: Record<string, unknown>[] }[]>;
+      };
+      settings.hooks["SessionStart"] = [
+        {
+          hooks: [
+            {
+              type: "command",
+              command: TEST_RUNTIME.runtimeCommand,
+              args,
+              timeout: 5,
+            },
+          ],
+        },
+      ];
+      const before = `${JSON.stringify(settings)}\n`;
+      await writeFile(claudeSettingsPath, before, { mode: 0o600 });
+
+      await expect(registerClients(options)).rejects.toMatchObject({
+        code: "client-config-conflict",
+      });
+      expect(await readFile(claudeSettingsPath, "utf8")).toBe(before);
+    },
+  );
+
+  it("quotes space-bearing runtime paths through a real shell and rejects hostile paths", async () => {
+    const directory = await root();
+    const runtimeCommand = join(directory, "node runtime");
+    const runtimeScript = join(directory, "hook runtime.mjs");
+    const argvPath = join(directory, "observed argv.json");
+    await symlink(process.execPath, runtimeCommand);
+    await writeFile(
+      runtimeScript,
+      'import { writeFile } from "node:fs/promises"; await writeFile(process.env["MC_ARGV_PATH"], JSON.stringify(process.argv.slice(2)));\n',
+      { mode: 0o700 },
+    );
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    await registerClients({
+      installId: "install-test",
+      clients: ["claude-code"],
+      spaces: [{ key: "space-1", displayName: "Primary" }],
+      runner,
+      receiptPath: join(directory, "install-test.clients.json"),
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      runtimeCommand,
+      runtimeScript,
+    });
+    const settings = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as {
+      hooks: Record<string, { hooks: { command: string }[] }[]>;
+    };
+    const command = settings.hooks["SessionStart"]?.[0]?.hooks[0]?.command;
+    if (command === undefined) throw new Error("missing installed hook");
+    const result = await runShell(command, { MC_ARGV_PATH: argvPath });
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(await readFile(argvPath, "utf8"))).toEqual([
+      "hook",
+      "--install-id",
+      "install-test",
+      "--space",
+      "space-1",
+    ]);
+
+    for (const hostile of ['"', "\\", "`", "$", "\n"]) {
+      const hostileRunner = new ClientRunner(claudeMcpConfigPath);
+      await expect(
+        registerClients({
+          installId: `hostile-${hostile.charCodeAt(0)}`,
+          clients: ["claude-code"],
+          spaces: [{ key: "space-1", displayName: "Primary" }],
+          runner: hostileRunner,
+          receiptPath: join(
+            directory,
+            `hostile-${hostile.charCodeAt(0)}.clients.json`,
+          ),
+          claudeMcpConfigPath,
+          claudeSettingsPath,
+          runtimeCommand: join(directory, `node${hostile}runtime`),
+          runtimeScript,
+        }),
+      ).rejects.toMatchObject({ code: "client-config-invalid" });
+      expect(hostileRunner.requests).toHaveLength(0);
+    }
+  });
+
+  it("waits for a spawned-shell SessionEnd durable spool write within five seconds", async () => {
+    const directory = await root();
+    const runtimeScript = join(directory, "durable hook runtime.mjs");
+    const spoolPath = join(directory, "session spool.jsonl");
+    await writeFile(
+      runtimeScript,
+      [
+        'import { open } from "node:fs/promises";',
+        "let input = '';",
+        "for await (const chunk of process.stdin) input += chunk.toString();",
+        'const spool = await open(process.env["MC_SPOOL_PATH"], "a", 0o600);',
+        "await spool.writeFile(`${input.trim()}\\n`);",
+        "await spool.sync();",
+        "await spool.close();",
+      ].join("\n"),
+      { mode: 0o700 },
+    );
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    await registerClients({
+      installId: "install-test",
+      clients: ["claude-code"],
+      spaces: [{ key: "space-1", displayName: "Primary" }],
+      runner: new ClientRunner(claudeMcpConfigPath),
+      receiptPath: join(directory, "install-test.clients.json"),
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      runtimeCommand: process.execPath,
+      runtimeScript,
+    });
+    const settings = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as {
+      hooks: Record<string, { hooks: { command: string }[] }[]>;
+    };
+    const command = settings.hooks["SessionEnd"]?.[0]?.hooks[0]?.command;
+    if (command === undefined) throw new Error("missing SessionEnd hook");
+
+    const payload = JSON.stringify({
+      session_id: "durable-session",
+      hook_event_name: "SessionEnd",
+    });
+    const result = await runShell(
+      command,
+      { MC_SPOOL_PATH: spoolPath },
+      payload,
+    );
+
+    expect(result.exitCode).toBe(0);
+    expect(result.elapsedMilliseconds).toBeLessThan(5_000);
+    expect((await readFile(spoolPath, "utf8")).trim()).toBe(payload);
   });
 
   it("rebinds only receipt-owned client commands and Claude hooks", async () => {
@@ -648,7 +1235,7 @@ describe("structural client registration", () => {
     ).resolves.toBe(true);
   });
 
-  it("converges mixed old and new Claude hooks after process loss", async () => {
+  it("converges mixed legacy, zombie, and current Claude hooks after process loss", async () => {
     const directory = await root();
     const claudeMcpConfigPath = join(directory, ".claude.json");
     const claudeSettingsPath = join(directory, "settings.json");
@@ -686,17 +1273,22 @@ describe("structural client registration", () => {
     runner.claudeCommands.set(serverName, nextCommand);
     await runner.syncClaudeConfig();
     const settings = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as {
-      hooks: Record<
-        string,
-        { hooks: { command: string; args?: string[] }[] }[]
-      >;
+      hooks: Record<string, { hooks: Record<string, unknown>[] }[]>;
     };
-    for (const event of ["SessionStart", "PreCompact"]) {
-      const handler = settings.hooks[event]
-        ?.flatMap((entry) => entry.hooks)
-        .find((hook) => hook.args?.[3] === "install-test");
-      if (handler === undefined) throw new Error(`missing ${event} hook`);
-      handler.command = nextCommand;
+    const generations = {
+      SessionStart: legacyHook(TEST_RUNTIME.runtimeCommand, "SessionStart"),
+      UserPromptSubmit: zombieHook(TEST_RUNTIME.runtimeCommand, 5),
+      PreCompact: zombieHook(nextCommand, 5),
+      SessionEnd: currentHook(nextCommand),
+    } as const;
+    for (const [event, handler] of Object.entries(generations)) {
+      const entries = settings.hooks[event];
+      const index = entries?.findIndex((entry) =>
+        String(entry.hooks[0]?.["command"]).includes("install-test"),
+      );
+      if (entries === undefined || index === undefined || index < 0)
+        throw new Error(`missing ${event} hook`);
+      entries[index] = { hooks: [handler] };
     }
     await writeFile(claudeSettingsPath, JSON.stringify(settings), {
       mode: 0o600,
@@ -719,6 +1311,50 @@ describe("structural client registration", () => {
         spaces: [{ key: "space-1" }],
       }),
     ).resolves.toBe(true);
+  });
+
+  it("rolls hook commands back when receipt commit fails after hooks were written", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const receiptPath = join(directory, "install-test.clients.json");
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const owned = {
+      installId: "install-test",
+      clients: ["claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      receiptPath,
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      ...TEST_RUNTIME,
+    };
+    await registerClients(owned);
+    const nextCommand = "/opt/homebrew/opt/node@22/bin/node";
+    runner.afterMutation = async (request) => {
+      if (request.args[1] !== "add" || request.args[6] !== nextCommand) return;
+      runner.afterMutation = undefined;
+      await rm(receiptPath);
+      await mkdir(receiptPath, { mode: 0o700 });
+    };
+
+    await expect(
+      rebindClients({ ...owned, runtimeCommand: nextCommand }),
+    ).rejects.toMatchObject({ code: "client-config-invalid" });
+
+    expect(
+      runner.claudeCommands.get("memory-cortex-install-test-space-1"),
+    ).toBe(TEST_RUNTIME.runtimeCommand);
+    const rolledBack = JSON.parse(
+      await readFile(claudeSettingsPath, "utf8"),
+    ) as {
+      hooks: Record<string, { hooks: Record<string, unknown>[] }[]>;
+    };
+    for (const event of HOOK_EVENTS) {
+      expect(rolledBack.hooks[event]).toEqual([
+        { hooks: [currentHook(TEST_RUNTIME.runtimeCommand)] },
+      ]);
+    }
   });
 
   it("rejects a competing install hook claim before client mutation", async () => {
@@ -1400,6 +2036,52 @@ describe("structural client registration", () => {
     expect(await readFile(instructionPath, "utf8")).toBe("");
   });
 
+  it("forces routing when a peer installation still has exact legacy hooks", async () => {
+    const directory = await root();
+    const claudeMcpConfigPath = join(directory, ".claude.json");
+    const claudeSettingsPath = join(directory, "settings.json");
+    const runner = new ClientRunner(claudeMcpConfigPath);
+    const shared = {
+      clients: ["claude-code"] as const,
+      spaces: [{ key: "space-1", displayName: "Primary" }] as const,
+      runner,
+      claudeMcpConfigPath,
+      claudeSettingsPath,
+      ...TEST_RUNTIME,
+    };
+    const first = {
+      ...shared,
+      installId: "first-install",
+      receiptPath: join(directory, "first-install.clients.json"),
+    };
+    await registerClients(first);
+    const settings = JSON.parse(await readFile(claudeSettingsPath, "utf8")) as {
+      hooks: Record<string, { hooks: Record<string, unknown>[] }[]>;
+    };
+    for (const event of HOOK_EVENTS) {
+      settings.hooks[event] = [
+        {
+          hooks: [
+            legacyHook(TEST_RUNTIME.runtimeCommand, event, "first-install"),
+          ],
+        },
+      ];
+    }
+    await writeFile(claudeSettingsPath, JSON.stringify(settings), {
+      mode: 0o600,
+    });
+
+    await registerClients({
+      ...shared,
+      installId: "second-install",
+      receiptPath: join(directory, "second-install.clients.json"),
+    });
+
+    expect((await stat(join(directory, "routing-required"))).mode & 0o777).toBe(
+      0o600,
+    );
+  });
+
   it("does not accept a stale foreign receipt as shared Claude instruction ownership", async () => {
     const directory = await root();
     const claudeMcpConfigPath = join(directory, ".claude.json");
@@ -1621,6 +2303,46 @@ describe("noninteractive config", () => {
     ).toThrowError(expect.objectContaining({ code: "input-invalid" }));
   });
 });
+
+async function runShell(
+  command: string,
+  environment: Readonly<Record<string, string>>,
+  input = "",
+): Promise<{
+  readonly exitCode: number | null;
+  readonly elapsedMilliseconds: number;
+}> {
+  const started = performance.now();
+  const child = spawn("/bin/sh", ["-c", command], {
+    env: { ...process.env, ...environment },
+    stdio: ["pipe", "ignore", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => {
+    stderr += chunk;
+  });
+  child.stdin.end(input);
+  const exitCode = await new Promise<number | null>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error("spawned hook exceeded five seconds"));
+    }, 5_000);
+    child.once("error", (error) => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timeout);
+      resolve(code);
+    });
+  });
+  if (exitCode !== 0) throw new Error(`spawned hook failed: ${stderr}`);
+  return {
+    exitCode,
+    elapsedMilliseconds: performance.now() - started,
+  };
+}
 
 function fixtureConfig() {
   return {

@@ -19,7 +19,6 @@ Cloudflare account.
 [See how it works](docs/HOW-IT-WORKS.md) ·
 [View architecture diagrams](docs/ARCHITECTURE-DIAGRAMS.md) ·
 [Explore the macOS app](#native-macos-companion) ·
-[Check release readiness](docs/RELEASE-READINESS-2026-07-21.md) ·
 [Browse the documentation](docs/README.md)
 
 ![Memory Cortex memory inspector showing synthetic sample records](apps/macos/MemoryCortex/design-qa/actual-memories-final-v2.png)
@@ -318,7 +317,7 @@ fresh, one-commit snapshot in a **new public repository**, not changing the
 visibility of this private development history. That snapshot still needs a
 full scan, a fresh-clone build and test, green hosted CI, and repository rules
 before the source-preview verdict can change to GO. See the
-[current release-readiness review](docs/RELEASE-READINESS-2026-07-21.md).
+release-readiness review (document retired from the public tree).
 
 Separate gates remain closed for npm publication, a notarized Mac download,
 independent provider/account qualification, and general-availability support.
@@ -332,7 +331,6 @@ One green release surface never waives a red one. See the
 - [Source-preview installation](INSTALL.md)
 - [Worked examples](docs/EXAMPLES.md)
 - [Architecture diagrams](docs/ARCHITECTURE-DIAGRAMS.md)
-- [Current release-readiness review](docs/RELEASE-READINESS-2026-07-21.md)
 - [Native macOS UI audit](docs/UI-AUDIT-2026-07-21.md)
 - [Product overview](docs/PRODUCT-OVERVIEW.md)
 - [How it works](docs/HOW-IT-WORKS.md)

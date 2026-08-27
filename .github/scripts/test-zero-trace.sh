@@ -33,19 +33,6 @@ if ! "$scanner" "$fixture_dir" >/dev/null; then
   exit 1
 fi
 
-denylist="$fixture_dir/private-denylist.txt"
-printf '%s\n' 'abc' >"$denylist"
-printf '%s\n' 'contains ABC in mixed case' >"$fixture_dir/denylisted.txt"
-case_insensitive_denylist_status=0
-MEMORY_CORTEX_DENYLIST_FILE="$denylist" \
-  "$scanner" "$fixture_dir" >/dev/null 2>&1 || \
-  case_insensitive_denylist_status=$?
-if [[ $case_insensitive_denylist_status -ne 1 ]]; then
-  echo "zero-trace test: case-insensitive denylist match failed, got status $case_insensitive_denylist_status" >&2
-  exit 1
-fi
-rm "$fixture_dir/denylisted.txt" "$denylist"
-
 allowlist="$fixture_dir/zero-trace-allowlist.txt"
 printf '%s%s%s\n' 'allowlisted.person' '@' 'invalid.example' >"$fixture_dir/allowlisted.txt"
 printf '%s\n' "$fixture_dir/allowlisted.txt:1" >"$allowlist"

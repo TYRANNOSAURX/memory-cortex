@@ -379,6 +379,17 @@ describe("Claude hook admission guard", () => {
     ).resolves.toMatchObject({ status: "allow" });
   });
 
+  it("attributes a sole current-format owner with the stale field timeout", async () => {
+    const fixture = await guardFixture({ policy: false });
+    await fixture.installs.install("personal", {
+      generation: "current-stale",
+    });
+
+    await expect(
+      admit(fixture, { installId: "personal", cwd: fixture.personal }),
+    ).resolves.toMatchObject({ status: "allow" });
+  });
+
   it("denies the legacy path once a second install owns hooks", async () => {
     const fixture = await guardFixture({ policy: false });
     await fixture.installs.install("personal");
@@ -393,6 +404,19 @@ describe("Claude hook admission guard", () => {
         reason: "routing-unproven",
       });
     }
+  });
+
+  it("does not prove sole ownership when a peer has canonical zombies", async () => {
+    const fixture = await guardFixture({ policy: false });
+    await fixture.installs.install("personal");
+    await fixture.installs.install("work", { generation: "zombie" });
+
+    await expect(
+      admit(fixture, { installId: "personal", cwd: fixture.personal }),
+    ).resolves.toMatchObject({
+      status: "deny",
+      reason: "routing-unproven",
+    });
   });
 
   it("denies the legacy path when no install can be proven at all", async () => {

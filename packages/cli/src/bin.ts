@@ -7,6 +7,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { executeCloudCommand } from "./cli-runner.js";
 import {
   claudeUserConfigPaths,
+  convergeClaudeHooksIfDrifted,
   verifyClientRegistrations,
 } from "./client-config.js";
 import {
@@ -103,6 +104,7 @@ if (argv[0] === "legacy-readonly-bridge") {
     const runtime = parseNativeAppBridgeArguments(argv.slice(1));
     const local = await optionalLocalConfig(runtime.installId);
     if (local === null) throw new TypeError("Local runtime is unavailable");
+    await convergeClaudeHooksAtStartup(runtime.installId, false);
     const durable = localDurableRuntime(local);
     let vectorExtensionPath: string | undefined;
     if (local.profile !== "exact-only") {
@@ -133,6 +135,7 @@ if (argv[0] === "legacy-readonly-bridge") {
         ? undefined
         : durable.vectorExtensionPath();
     if (argv[0] === "mcp-proxy") {
+      await convergeClaudeHooksAtStartup(runtime.installId, true);
       await runLocalMcpNode({
         config: local,
         spaceKey: runtime.spaceKey,
@@ -161,6 +164,7 @@ if (argv[0] === "legacy-readonly-bridge") {
       join(stateDirectory, `${runtime.installId}.runtime.json`),
     );
     if (argv[0] === "mcp-proxy") {
+      await convergeClaudeHooksAtStartup(runtime.installId, true);
       await runNodeMcpProxy({
         config,
         spaceKey: runtime.spaceKey,
@@ -471,6 +475,24 @@ function kickMaintenance(installId: string): void {
     { detached: true, stdio: "ignore" },
   );
   child.unref();
+}
+
+async function convergeClaudeHooksAtStartup(
+  installId: string,
+  requireSettingsFile: boolean,
+): Promise<void> {
+  try {
+    await convergeClaudeHooksIfDrifted({
+      installId,
+      receiptPath: join(stateDirectory, `${installId}.clients.json`),
+      claudeSettingsPath: claudePaths.settingsPath,
+      requireSettingsFile,
+    });
+  } catch (error) {
+    const code =
+      error instanceof CliRuntimeError ? error.code : "operation-failed";
+    process.stderr.write(`[memory-cortex] hook_converge_failed ${code}\n`);
+  }
 }
 
 async function inspectConnectorAuth(

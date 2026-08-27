@@ -15,7 +15,10 @@ export interface ClaudeHookInstallFixture {
   /** Register one install's receipt and, optionally, its live hook entries. */
   install(
     installId: string,
-    options?: { readonly hooks?: boolean },
+    options?: {
+      readonly hooks?: boolean;
+      readonly generation?: "current" | "current-stale" | "legacy" | "zombie";
+    },
   ): Promise<void>;
 }
 
@@ -65,22 +68,37 @@ export async function claudeHookInstallFixture(
       );
       if (options?.hooks === false) return;
       for (const event of HOOK_EVENTS) {
-        const common = {
-          type: "command",
-          command: runtimeCommand,
-          args: [
-            runtimeScript,
-            "hook",
-            "--install-id",
-            installId,
-            "--space",
-            "space-1",
-          ],
-        };
+        const generation = options?.generation ?? "current";
         const handler =
-          event === "SessionEnd"
-            ? { ...common, async: true, timeout: 1 }
-            : { ...common, timeout: 5 };
+          generation === "current" || generation === "current-stale"
+            ? {
+                type: "command",
+                command: `"${runtimeCommand}" "${runtimeScript}" hook --install-id ${installId} --space space-1`,
+                timeout:
+                  generation === "current-stale" && event === "SessionEnd"
+                    ? 1
+                    : 5,
+              }
+            : generation === "legacy"
+              ? {
+                  type: "command",
+                  command: runtimeCommand,
+                  args: [
+                    runtimeScript,
+                    "hook",
+                    "--install-id",
+                    installId,
+                    "--space",
+                    "space-1",
+                  ],
+                  ...(event === "SessionEnd" ? { async: true } : {}),
+                  timeout: event === "SessionEnd" ? 1 : 5,
+                }
+              : {
+                  type: "command",
+                  command: runtimeCommand,
+                  timeout: event === "SessionEnd" ? 1 : 5,
+                };
         settings.hooks[event] = [
           ...(settings.hooks[event] ?? []),
           { hooks: [handler] },

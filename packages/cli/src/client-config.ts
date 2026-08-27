@@ -18,6 +18,7 @@ const MAX_FILE_BYTES = 2 * 1_024 * 1_024;
 const MAX_LOCK_BYTES = 512;
 const LOCK_RETRY_COUNT = 100;
 const LOCK_RETRY_MILLISECONDS = 50;
+const CLAUDE_SETTINGS_MERGE_ATTEMPT_COUNT = 3;
 const HOOK_EVENTS = [
   "SessionStart",
   "UserPromptSubmit",
@@ -51,6 +52,14 @@ export interface ClientRegistrationOptions {
   readonly claudeMcpConfigPath?: string | undefined;
   readonly claudeSettingsPath?: string | undefined;
   readonly instructionPath?: string | undefined;
+}
+
+export interface ClaudeHookConvergenceOptions {
+  readonly installId: string;
+  readonly receiptPath: string;
+  readonly claudeSettingsPath: string;
+  /** CLI-only MCP startup must not create a settings file that is absent. */
+  readonly requireSettingsFile?: boolean | undefined;
 }
 
 export function claudeUserConfigPaths(
@@ -91,6 +100,56 @@ export async function registerClients(
 }
 
 /**
+ * Repairs only receipt-owned Claude hooks during an ordinary runtime startup.
+ * The clean path performs reads only. A drifted path repeats every proof while
+ * holding the same cross-process lock used by explicit client registration.
+ */
+export async function convergeClaudeHooksIfDrifted(
+  options: ClaudeHookConvergenceOptions,
+): Promise<void> {
+  assertInstallId(options.installId);
+  assertAbsoluteConfigPath(options.receiptPath);
+  assertAbsoluteConfigPath(options.claudeSettingsPath);
+  const receipt = await readHookConvergenceReceipt(options);
+  if (receipt === null) return;
+  const settings = await readTextFile(options.claudeSettingsPath, true);
+  if (settings === null && options.requireSettingsFile === true) return;
+  if (
+    settings !== null &&
+    claudeHooksAreExactlyCurrent(
+      parseClaudeSettingsHooks(settings.text),
+      receipt,
+    )
+  )
+    return;
+
+  await serializeClientMutation(options.receiptPath, async () => {
+    const lockedReceipt = await readHookConvergenceReceipt(options);
+    if (lockedReceipt === null) return;
+    const lockedSettings = await readTextFile(options.claudeSettingsPath, true);
+    if (lockedSettings === null && options.requireSettingsFile === true) return;
+    if (
+      lockedSettings !== null &&
+      claudeHooksAreExactlyCurrent(
+        parseClaudeSettingsHooks(lockedSettings.text),
+        lockedReceipt,
+      )
+    )
+      return;
+    await mergeClaudeHooks(
+      options.claudeSettingsPath,
+      lockedReceipt.installId,
+      lockedReceipt.hookSpaceKey,
+      lockedReceipt.runtimeCommand,
+      lockedReceipt.runtimeScript,
+      false,
+      true,
+      options.requireSettingsFile === true,
+    );
+  });
+}
+
+/**
  * Rebinds receipt-owned client commands during an explicit installation
  * update. The durable script path, installation identity, spaces, and client
  * ownership remain fixed; only the Node executable may change.
@@ -122,6 +181,7 @@ async function rebindClientsUnlocked(
   assertSpaces(options.spaces);
   assertAbsoluteRuntime(options.runtimeCommand, options.runtimeScript);
   assertClaudeConfigPath(options);
+  assertClaudeHookRuntime(options);
   if (!isAbsolute(options.receiptPath)) throw cliError("client-config-invalid");
   safeRuntimePath(options.receiptPath);
   const receiptFile = await readTextFile(options.receiptPath, true);
@@ -497,6 +557,7 @@ async function registerClientsUnlocked(
   assertSpaces(options.spaces);
   assertAbsoluteRuntime(options.runtimeCommand, options.runtimeScript);
   assertClaudeConfigPath(options);
+  assertClaudeHookRuntime(options);
   const prior = await readReceipt(options.receiptPath);
   if (
     prior !== null &&
@@ -673,6 +734,8 @@ async function registerClientsUnlocked(
       options.runtimeCommand,
       options.runtimeScript,
       false,
+      prior !== null && receiptCorroboratesClaudeHooks(prior),
+      false,
     );
   }
   if (
@@ -707,6 +770,7 @@ async function unregisterClientsUnlocked(
   assertSpaces(options.spaces);
   assertAbsoluteRuntime(options.runtimeCommand, options.runtimeScript);
   assertClaudeConfigPath(options);
+  assertClaudeHookRuntime(options);
   const prior = await readReceipt(options.receiptPath);
   if (prior === null) return;
   if (
@@ -801,6 +865,8 @@ async function unregisterClientsUnlocked(
       prior.runtimeCommand,
       prior.runtimeScript,
       true,
+      receiptCorroboratesClaudeHooks(prior),
+      false,
     );
   if (options.instructionPath !== undefined && prior.claude.length > 0)
     await mergeInstructionBlock(
@@ -892,6 +958,7 @@ export async function provesSoleClaudeHookInstallation(options: {
       withFileTypes: true,
     });
     const owners: string[] = [];
+    const receipts: ClientReceipt[] = [];
     for (const entry of entries) {
       if (!entry.isFile()) continue;
       const match = /^([A-Za-z0-9][A-Za-z0-9._-]{0,127})\.clients\.json$/.exec(
@@ -907,11 +974,19 @@ export async function provesSoleClaudeHookInstallation(options: {
       const receipt = parseClientReceipt(file.text);
       if (receipt.installId !== match[1] || !validReceiptRuntime(receipt))
         return false;
+      receipts.push(receipt);
       if (receipt.claude.length === 0) continue;
       if (await hasExactLiveClaudeHooks(options.claudeSettingsPath, receipt))
         owners.push(receipt.installId);
     }
-    return owners.length === 1 && owners[0] === options.installId;
+    return (
+      owners.length === 1 &&
+      owners[0] === options.installId &&
+      !(await hasAmbiguousClaudeHookClaims(
+        options.claudeSettingsPath,
+        receipts,
+      ))
+    );
   } catch {
     return false;
   }
@@ -976,36 +1051,93 @@ async function hasExactLiveClaudeHooks(
     return false;
   const file = await readTextFile(path, true).catch(() => null);
   if (file === null) return false;
-  let value: unknown;
   try {
-    value = JSON.parse(file.text) as unknown;
+    const hooks = parseClaudeSettingsHooks(file.text);
+    return HOOK_EVENTS.every((event) => {
+      const entries = hooks[event];
+      if (!Array.isArray(entries)) return false;
+      return entries.some((entry) => {
+        const state = recognizeHookEntry(
+          entry,
+          hookExpectation(receipt, event),
+        );
+        return (
+          state === "exact-current" ||
+          state === "current-stale" ||
+          state === "exact-legacy-owned"
+        );
+      });
+    });
   } catch {
     return false;
   }
-  if (!record(value) || !record(value["hooks"])) return false;
+}
+
+async function hasAmbiguousClaudeHookClaims(
+  path: string,
+  receipts: readonly ClientReceipt[],
+): Promise<boolean> {
+  const file = await readTextFile(path, true);
+  if (file === null) return true;
+  const hooks = parseClaudeSettingsHooks(file.text);
+  for (const event of HOOK_EVENTS) {
+    const entries = hooks[event];
+    if (!Array.isArray(entries)) return true;
+    for (const entry of entries) {
+      let attributed = false;
+      for (const receipt of receipts) {
+        const state = recognizeHookEntry(
+          entry,
+          hookExpectation(receipt, event),
+        );
+        if (state === "canonical-zombie" || state === "foreign-claim")
+          return true;
+        if (
+          state === "exact-current" ||
+          state === "current-stale" ||
+          state === "exact-legacy-owned"
+        ) {
+          if (!receiptCorroboratesClaudeHooks(receipt)) return true;
+          attributed = true;
+        }
+      }
+      if (!attributed && claimsAnyInstallHookEntry(entry)) return true;
+    }
+  }
+  return false;
+}
+
+function parseClaudeSettingsHooks(text: string): Record<string, unknown> {
+  let value: unknown;
+  try {
+    value = JSON.parse(text) as unknown;
+  } catch {
+    throw cliError("client-config-invalid");
+  }
+  if (!record(value)) throw cliError("client-config-invalid");
   const hooks = value["hooks"];
+  if (hooks === undefined) return {};
+  if (!record(hooks)) throw cliError("client-config-invalid");
+  return hooks;
+}
+
+function claudeHooksAreExactlyCurrent(
+  hooks: Record<string, unknown>,
+  owner: Pick<
+    ClientReceipt,
+    "hookSpaceKey" | "installId" | "runtimeCommand" | "runtimeScript"
+  >,
+): boolean {
   return HOOK_EVENTS.every((event) => {
     const entries = hooks[event];
     if (!Array.isArray(entries)) return false;
-    const expected = hookHandler(
-      receipt.installId,
-      receipt.hookSpaceKey,
-      event,
-      receipt.runtimeCommand,
-      receipt.runtimeScript,
+    const expectation = hookExpectation(owner, event);
+    const states = entries.map((entry) =>
+      recognizeHookEntry(entry, expectation),
     );
     return (
-      entries.filter((entry) => isOwnedHookEntry(entry, expected)).length ===
-        1 &&
-      !entries.some(
-        (entry) =>
-          claimsHookEntry(
-            entry,
-            receipt.runtimeCommand,
-            receipt.runtimeScript,
-            receipt.installId,
-          ) && !isOwnedHookEntry(entry, expected),
-      )
+      states.filter((state) => state === "exact-current").length === 1 &&
+      states.every((state) => state === "exact-current" || state === "absent")
     );
   });
 }
@@ -1018,67 +1150,65 @@ async function rewriteClaudeHookCommand(
 ): Promise<void> {
   if (!isAbsolute(path)) throw cliError("client-config-invalid");
   safeRuntimePath(path);
-  const existing = await readTextFile(path, true);
-  let settings: Record<string, unknown>;
-  try {
-    settings =
-      existing === null
-        ? {}
-        : (JSON.parse(existing.text) as Record<string, unknown>);
-  } catch {
-    throw cliError("client-config-invalid");
-  }
-  if (!record(settings)) throw cliError("client-config-invalid");
-  const hooks = settings["hooks"] === undefined ? {} : settings["hooks"];
-  if (!record(hooks)) throw cliError("client-config-invalid");
-  const nextHooks: Record<string, unknown> = { ...hooks };
-  for (const event of HOOK_EVENTS) {
-    const sourceHandler = hookHandler(
-      source.installId,
-      source.hookSpaceKey,
-      event,
-      source.runtimeCommand,
-      source.runtimeScript,
-    );
-    const targetHandler = hookHandler(
-      source.installId,
-      source.hookSpaceKey,
-      event,
-      targetCommand,
-      source.runtimeScript,
-    );
-    const current = nextHooks[event] === undefined ? [] : nextHooks[event];
-    if (!Array.isArray(current)) throw cliError("client-config-invalid");
-    const owned = current.filter(
-      (entry) =>
-        isOwnedHookEntry(entry, sourceHandler) ||
-        isOwnedHookEntry(entry, targetHandler),
-    );
-    if (
-      owned.length > 1 ||
-      current.some(
-        (entry) =>
-          claimsInstallHookEntry(entry, source.installId) &&
-          !isOwnedHookEntry(entry, sourceHandler) &&
-          !isOwnedHookEntry(entry, targetHandler),
+  let existing = await readTextFile(path, true);
+  for (
+    let attempt = 0;
+    attempt < CLAUDE_SETTINGS_MERGE_ATTEMPT_COUNT;
+    attempt += 1
+  ) {
+    let settings: Record<string, unknown>;
+    try {
+      settings =
+        existing === null
+          ? {}
+          : (JSON.parse(existing.text) as Record<string, unknown>);
+    } catch {
+      throw cliError("client-config-invalid");
+    }
+    if (!record(settings)) throw cliError("client-config-invalid");
+    const hooks = settings["hooks"] === undefined ? {} : settings["hooks"];
+    if (!record(hooks)) throw cliError("client-config-invalid");
+    const nextHooks: Record<string, unknown> = { ...hooks };
+    for (const event of HOOK_EVENTS) {
+      const sourceExpectation = hookExpectation(source, event);
+      const targetExpectation = hookExpectation(
+        { ...source, runtimeCommand: targetCommand },
+        event,
+      );
+      const current = nextHooks[event] === undefined ? [] : nextHooks[event];
+      if (!Array.isArray(current)) throw cliError("client-config-invalid");
+      const states = current.map((entry) =>
+        recognizeRebindHookEntry(entry, sourceExpectation, targetExpectation),
+      );
+      if (
+        states.some(
+          (state) =>
+            state === "foreign-claim" ||
+            (state === "canonical-zombie" &&
+              !receiptCorroboratesClaudeHooks(source)),
+        )
       )
-    )
-      throw cliError("client-config-conflict");
-    nextHooks[event] = [
-      ...current.filter(
-        (entry) =>
-          !isOwnedHookEntry(entry, sourceHandler) &&
-          !isOwnedHookEntry(entry, targetHandler),
-      ),
-      { hooks: [targetHandler] },
-    ];
+        throw cliError("client-config-conflict");
+      nextHooks[event] = [
+        ...current.filter((_entry, index) => states[index] === "absent"),
+        { hooks: [targetExpectation.current] },
+      ];
+    }
+    if (!write) return;
+    const fresh = await readTextFile(path, true);
+    if (!sameTextFileSnapshot(existing, fresh)) {
+      if (attempt === CLAUDE_SETTINGS_MERGE_ATTEMPT_COUNT - 1)
+        throw cliError("client-config-conflict");
+      existing = fresh;
+      continue;
+    }
+    await writeJsonAtomic(
+      path,
+      { ...settings, hooks: nextHooks },
+      existing?.mode ?? 0o600,
+    );
+    return;
   }
-  if (!write) return;
-  await writeJsonAtomic(
-    path,
-    { ...settings, hooks: nextHooks },
-    existing?.mode ?? 0o600,
-  );
 }
 
 async function mergeClaudeHooks(
@@ -1088,50 +1218,74 @@ async function mergeClaudeHooks(
   runtimeCommand: string,
   runtimeScript: string,
   remove: boolean,
+  zombieCorroborated: boolean,
+  requireExisting: boolean,
 ): Promise<void> {
-  const existing = await readTextFile(path, true);
-  let settings: Record<string, unknown>;
-  try {
-    settings =
-      existing === null
-        ? {}
-        : (JSON.parse(existing.text) as Record<string, unknown>);
-  } catch {
-    throw cliError("client-config-invalid");
-  }
-  if (!record(settings)) throw cliError("client-config-invalid");
-  const hooks = settings["hooks"] === undefined ? {} : settings["hooks"];
-  if (!record(hooks)) throw cliError("client-config-invalid");
-  const nextHooks: Record<string, unknown> = { ...hooks };
-  for (const event of HOOK_EVENTS) {
-    const handler = hookHandler(
-      installId,
-      spaceKey,
-      event,
-      runtimeCommand,
-      runtimeScript,
-    );
-    const current = nextHooks[event] === undefined ? [] : nextHooks[event];
-    if (!Array.isArray(current)) throw cliError("client-config-invalid");
-    if (
-      current.some(
-        (entry) =>
-          claimsHookEntry(entry, runtimeCommand, runtimeScript, installId) &&
-          !isOwnedHookEntry(entry, handler),
+  assertAbsoluteConfigPath(path);
+  let existing = await readTextFile(path, true);
+  for (
+    let attempt = 0;
+    attempt < CLAUDE_SETTINGS_MERGE_ATTEMPT_COUNT;
+    attempt += 1
+  ) {
+    if (existing === null && requireExisting) return;
+    let settings: Record<string, unknown>;
+    try {
+      settings =
+        existing === null
+          ? {}
+          : (JSON.parse(existing.text) as Record<string, unknown>);
+    } catch {
+      throw cliError("client-config-invalid");
+    }
+    if (!record(settings)) throw cliError("client-config-invalid");
+    const hooks = settings["hooks"] === undefined ? {} : settings["hooks"];
+    if (!record(hooks)) throw cliError("client-config-invalid");
+    const nextHooks: Record<string, unknown> = { ...hooks };
+    for (const event of HOOK_EVENTS) {
+      const expectation = hookExpectation(
+        {
+          installId,
+          hookSpaceKey: spaceKey,
+          runtimeCommand,
+          runtimeScript,
+        },
+        event,
+      );
+      const current = nextHooks[event] === undefined ? [] : nextHooks[event];
+      if (!Array.isArray(current)) throw cliError("client-config-invalid");
+      const states = current.map((entry) =>
+        recognizeHookEntry(entry, expectation),
+      );
+      if (
+        states.some(
+          (state) =>
+            state === "foreign-claim" ||
+            (state === "canonical-zombie" && !zombieCorroborated),
+        )
       )
-    )
-      throw cliError("client-config-conflict");
-    const filtered = current.filter(
-      (entry) => !isOwnedHookEntry(entry, handler),
-    );
-    if (!remove) filtered.push({ hooks: [handler] });
-    if (filtered.length === 0) Reflect.deleteProperty(nextHooks, event);
-    else nextHooks[event] = filtered;
+        throw cliError("client-config-conflict");
+      const filtered = current.filter(
+        (_entry, index) => states[index] === "absent",
+      );
+      if (!remove) filtered.push({ hooks: [expectation.current] });
+      if (filtered.length === 0) Reflect.deleteProperty(nextHooks, event);
+      else nextHooks[event] = filtered;
+    }
+    const next = { ...settings };
+    if (Object.keys(nextHooks).length === 0) delete next["hooks"];
+    else next["hooks"] = nextHooks;
+    const fresh = await readTextFile(path, true);
+    if (fresh === null && requireExisting) return;
+    if (!sameTextFileSnapshot(existing, fresh)) {
+      if (attempt === CLAUDE_SETTINGS_MERGE_ATTEMPT_COUNT - 1)
+        throw cliError("client-config-conflict");
+      existing = fresh;
+      continue;
+    }
+    await writeJsonAtomic(path, next, existing?.mode ?? 0o600);
+    return;
   }
-  const next = { ...settings };
-  if (Object.keys(nextHooks).length === 0) delete next["hooks"];
-  else next["hooks"] = nextHooks;
-  await writeJsonAtomic(path, next, existing?.mode ?? 0o600);
 }
 
 async function mergeInstructionBlock(
@@ -1166,34 +1320,214 @@ async function mergeInstructionBlock(
 interface HookHandler {
   readonly type: "command";
   readonly command: string;
-  readonly args: readonly string[];
   readonly timeout: number;
-  readonly async?: true | undefined;
+}
+
+type HookEntryState =
+  | "exact-current"
+  | "current-stale"
+  | "exact-legacy-owned"
+  | "canonical-zombie"
+  | "foreign-claim"
+  | "absent";
+
+interface HookExpectation {
+  readonly installId: string;
+  readonly spaceKey: string;
+  readonly event: (typeof HOOK_EVENTS)[number];
+  readonly runtimeCommand: string;
+  readonly runtimeScript: string;
+  readonly current: HookHandler;
+}
+
+function hookExpectation(
+  owner: Pick<
+    ClientReceipt,
+    "hookSpaceKey" | "installId" | "runtimeCommand" | "runtimeScript"
+  >,
+  event: (typeof HOOK_EVENTS)[number],
+): HookExpectation {
+  return {
+    installId: owner.installId,
+    spaceKey: owner.hookSpaceKey,
+    event,
+    runtimeCommand: owner.runtimeCommand,
+    runtimeScript: owner.runtimeScript,
+    current: hookHandler(
+      owner.installId,
+      owner.hookSpaceKey,
+      event,
+      owner.runtimeCommand,
+      owner.runtimeScript,
+    ),
+  };
 }
 
 function isOwnedHookEntry(value: unknown, expected: HookHandler): boolean {
   if (
     !record(value) ||
     !Array.isArray(value["hooks"]) ||
-    value["hooks"].length !== 1
+    value["hooks"].length !== 1 ||
+    Object.keys(value).join(",") !== "hooks"
   )
     return false;
   const hook = value["hooks"][0];
-  const keys =
-    expected.async === true
-      ? "args,async,command,timeout,type"
-      : "args,command,timeout,type";
   return (
     record(hook) &&
     hook["type"] === expected.type &&
     hook["command"] === expected.command &&
     hook["timeout"] === expected.timeout &&
-    hook["async"] === expected.async &&
+    Object.keys(hook).sort().join(",") === "command,timeout,type"
+  );
+}
+
+function isCurrentStaleHookEntry(
+  value: unknown,
+  expected: HookHandler,
+): boolean {
+  if (
+    isOwnedHookEntry(value, expected) ||
+    !record(value) ||
+    !Array.isArray(value["hooks"]) ||
+    value["hooks"].length !== 1 ||
+    Object.keys(value).join(",") !== "hooks"
+  )
+    return false;
+  const hook = value["hooks"][0];
+  if (!record(hook)) return false;
+  const keys = Object.keys(hook).sort();
+  return (
+    keys.length >= 2 &&
+    keys.length <= 3 &&
+    keys.includes("type") &&
+    keys.includes("command") &&
+    keys.every(
+      (key) => key === "type" || key === "command" || key === "timeout",
+    ) &&
+    hook["type"] === "command" &&
+    hook["command"] === expected.command
+  );
+}
+
+function isExactLegacyOwnedHookEntry(
+  value: unknown,
+  expected: HookExpectation,
+): boolean {
+  if (
+    !record(value) ||
+    !Array.isArray(value["hooks"]) ||
+    value["hooks"].length !== 1 ||
+    Object.keys(value).join(",") !== "hooks"
+  )
+    return false;
+  const hook = value["hooks"][0];
+  if (!record(hook)) return false;
+  const expectedKeys =
+    expected.event === "SessionEnd"
+      ? "args,async,command,timeout,type"
+      : "args,command,timeout,type";
+  const args = [
+    expected.runtimeScript,
+    "hook",
+    "--install-id",
+    expected.installId,
+    "--space",
+    expected.spaceKey,
+  ];
+  return (
+    Object.keys(hook).sort().join(",") === expectedKeys &&
+    hook["type"] === "command" &&
+    hook["command"] === expected.runtimeCommand &&
+    hook["timeout"] === (expected.event === "SessionEnd" ? 1 : 5) &&
+    hook["async"] === (expected.event === "SessionEnd" ? true : undefined) &&
     Array.isArray(hook["args"]) &&
-    hook["args"].length === expected.args.length &&
-    hook["args"].every((item, index) => item === expected.args[index]) &&
-    Object.keys(hook).sort().join(",") === keys &&
-    Object.keys(value).length === 1
+    hook["args"].length === args.length &&
+    hook["args"].every((item, index) => item === args[index])
+  );
+}
+
+function isCanonicalZombieHook(
+  value: unknown,
+  runtimeCommand: string,
+): boolean {
+  if (
+    !record(value) ||
+    !Array.isArray(value["hooks"]) ||
+    value["hooks"].length !== 1 ||
+    Object.keys(value).join(",") !== "hooks"
+  )
+    return false;
+  const hook = value["hooks"][0];
+  if (!record(hook)) return false;
+  const keys = Object.keys(hook).sort();
+  return (
+    keys.length >= 2 &&
+    keys.length <= 3 &&
+    keys.includes("type") &&
+    keys.includes("command") &&
+    keys.every(
+      (key) => key === "type" || key === "command" || key === "timeout",
+    ) &&
+    hook["type"] === "command" &&
+    hook["command"] === runtimeCommand
+  );
+}
+
+function recognizeHookEntry(
+  value: unknown,
+  expected: HookExpectation,
+): HookEntryState {
+  if (isOwnedHookEntry(value, expected.current)) return "exact-current";
+  if (isCurrentStaleHookEntry(value, expected.current)) return "current-stale";
+  if (isExactLegacyOwnedHookEntry(value, expected)) return "exact-legacy-owned";
+  if (isCanonicalZombieHook(value, expected.runtimeCommand))
+    return "canonical-zombie";
+  if (
+    claimsHookEntry(
+      value,
+      expected.runtimeCommand,
+      expected.runtimeScript,
+      expected.installId,
+    ) ||
+    claimsInstallHookEntry(value, expected.installId) ||
+    claimsCurrentInstallHookEntry(value, expected.installId) ||
+    claimsCurrentHookEntry(value, expected)
+  )
+    return "foreign-claim";
+  return "absent";
+}
+
+function recognizeRebindHookEntry(
+  value: unknown,
+  source: HookExpectation,
+  target: HookExpectation,
+): HookEntryState {
+  const states = [
+    recognizeHookEntry(value, source),
+    recognizeHookEntry(value, target),
+  ];
+  for (const state of [
+    "exact-current",
+    "current-stale",
+    "exact-legacy-owned",
+    "canonical-zombie",
+    "foreign-claim",
+  ] as const) {
+    if (states.includes(state)) return state;
+  }
+  return "absent";
+}
+
+function claimsCurrentInstallHookEntry(
+  value: unknown,
+  installId: string,
+): boolean {
+  if (!record(value) || !Array.isArray(value["hooks"])) return false;
+  return value["hooks"].some(
+    (hook) =>
+      record(hook) &&
+      typeof hook["command"] === "string" &&
+      currentHookCommandInstallIds(hook["command"]).includes(installId),
   );
 }
 
@@ -1231,6 +1565,54 @@ function claimsInstallHookEntry(value: unknown, installId: string): boolean {
   );
 }
 
+function claimsCurrentHookEntry(
+  value: unknown,
+  expected: HookExpectation,
+): boolean {
+  if (!record(value) || !Array.isArray(value["hooks"])) return false;
+  const prefix = `${quoteHookPath(expected.runtimeCommand)} ${quoteHookPath(expected.runtimeScript)} hook `;
+  const installArgument = `--install-id ${expected.installId}`;
+  return value["hooks"].some((hook) => {
+    if (!record(hook) || typeof hook["command"] !== "string") return false;
+    const command = hook["command"];
+    return (
+      command === expected.current.command ||
+      (command.startsWith(prefix) &&
+        ` ${command} `.includes(` ${installArgument} `))
+    );
+  });
+}
+
+function claimsAnyInstallHookEntry(value: unknown): boolean {
+  if (!record(value) || !Array.isArray(value["hooks"])) return false;
+  return value["hooks"].some((hook) => {
+    if (!record(hook)) return false;
+    if (Array.isArray(hook["args"])) {
+      const args = hook["args"];
+      const installIndex = args.indexOf("--install-id");
+      return (
+        args.includes("hook") &&
+        installIndex >= 0 &&
+        typeof args[installIndex + 1] === "string" &&
+        /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(args[installIndex + 1])
+      );
+    }
+    if (typeof hook["command"] !== "string") return false;
+    return currentHookCommandInstallIds(hook["command"]).length > 0;
+  });
+}
+
+function currentHookCommandInstallIds(command: string): readonly string[] {
+  const parsed = /^"[^"\\\r\n]*" "[^"\\\r\n]*" hook(?: (.*))?$/.exec(command);
+  if (parsed === null) return [];
+  const argumentSuffix = parsed[1] ?? "";
+  return [
+    ...argumentSuffix.matchAll(
+      /(?:^| )--install-id ([A-Za-z0-9][A-Za-z0-9._-]{0,127})(?= |$)/g,
+    ),
+  ].map((match) => match[1] as string);
+}
+
 function hookHandler(
   installId: string,
   spaceKey: string,
@@ -1238,21 +1620,24 @@ function hookHandler(
   runtimeCommand: string,
   runtimeScript: string,
 ): HookHandler {
-  const common = {
+  void event;
+  return {
     type: "command",
-    command: runtimeCommand,
-    args: [
-      runtimeScript,
-      "hook",
-      "--install-id",
-      installId,
-      "--space",
-      spaceKey,
-    ],
-  } as const;
-  return event === "SessionEnd"
-    ? { ...common, async: true, timeout: 1 }
-    : { ...common, timeout: 5 };
+    command: `${quoteHookPath(runtimeCommand)} ${quoteHookPath(runtimeScript)} hook --install-id ${installId} --space ${spaceKey}`,
+    timeout: 5,
+  };
+}
+
+function quoteHookPath(value: string): string {
+  if (
+    /["\\`$]/.test(value) ||
+    [...value].some((character) => {
+      const code = character.charCodeAt(0);
+      return code <= 31 || code === 127;
+    })
+  )
+    throw cliError("client-config-invalid");
+  return `"${value}"`;
 }
 
 function runtimeArgs(installId: string, spaceKey: string): readonly string[] {
@@ -1435,42 +1820,18 @@ async function verifyClaudeHooks(
 ): Promise<boolean> {
   const file = await readTextFile(options.claudeSettingsPath as string, true);
   if (file === null) return false;
-  let value: unknown;
+  const hookSpaceKey = options.spaces[0]?.key;
+  if (hookSpaceKey === undefined) return false;
   try {
-    value = JSON.parse(file.text) as unknown;
+    return claudeHooksAreExactlyCurrent(parseClaudeSettingsHooks(file.text), {
+      installId: options.installId,
+      hookSpaceKey,
+      runtimeCommand: options.runtimeCommand,
+      runtimeScript: options.runtimeScript,
+    });
   } catch {
     return false;
   }
-  if (!record(value) || !record(value["hooks"])) return false;
-  const hooks = value["hooks"];
-  const hookSpaceKey = options.spaces[0]?.key;
-  if (hookSpaceKey === undefined) return false;
-  for (const event of HOOK_EVENTS) {
-    const entries = hooks[event];
-    if (!Array.isArray(entries)) return false;
-    const expected = hookHandler(
-      options.installId,
-      hookSpaceKey,
-      event,
-      options.runtimeCommand,
-      options.runtimeScript,
-    );
-    if (
-      entries.filter((entry) => isOwnedHookEntry(entry, expected)).length !==
-        1 ||
-      entries.some(
-        (entry) =>
-          claimsHookEntry(
-            entry,
-            options.runtimeCommand,
-            options.runtimeScript,
-            options.installId,
-          ) && !isOwnedHookEntry(entry, expected),
-      )
-    )
-      return false;
-  }
-  return true;
 }
 
 async function verifyInstructionBlock(path: string): Promise<boolean> {
@@ -1768,6 +2129,28 @@ async function readReceipt(path: string): Promise<ClientReceipt | null> {
   return parseClientReceipt(file.text);
 }
 
+async function readHookConvergenceReceipt(
+  options: ClaudeHookConvergenceOptions,
+): Promise<ClientReceipt | null> {
+  const file = await readTextFile(options.receiptPath, true);
+  if (file === null) return null;
+  const receipt = parseClientReceipt(file.text);
+  if (receipt.installId !== options.installId)
+    throw cliError("client-config-conflict");
+  if (!receiptCorroboratesClaudeHooks(receipt)) return null;
+  if (file.mode !== 0o600 || !validReceiptRuntime(receipt))
+    throw cliError("client-config-conflict");
+  quoteHookPath(receipt.runtimeCommand);
+  quoteHookPath(receipt.runtimeScript);
+  return receipt;
+}
+
+function receiptCorroboratesClaudeHooks(receipt: ClientReceipt): boolean {
+  return receipt.claude.includes(
+    clientServerName(receipt.installId, receipt.hookSpaceKey),
+  );
+}
+
 function parseClientReceipt(text: string): ClientReceipt {
   try {
     const value = JSON.parse(text) as unknown;
@@ -1814,7 +2197,17 @@ async function requireSuccess(
 
 interface TextFile {
   readonly text: string;
+  readonly bytes: Buffer;
   readonly mode: number;
+}
+
+function sameTextFileSnapshot(
+  left: TextFile | null,
+  right: TextFile | null,
+): boolean {
+  return left === null
+    ? right === null
+    : right !== null && left.bytes.equals(right.bytes);
 }
 
 async function readTextFile(
@@ -1836,8 +2229,10 @@ async function readTextFile(
     const read = await handle.read(buffer, 0, buffer.byteLength, 0);
     if (read.bytesRead !== metadata.size)
       throw cliError("client-config-invalid");
+    const bytes = buffer.subarray(0, read.bytesRead);
     return {
-      text: buffer.subarray(0, read.bytesRead).toString("utf8"),
+      text: bytes.toString("utf8"),
+      bytes,
       mode: metadata.mode & 0o777,
     };
   } catch (error) {
@@ -1925,6 +2320,27 @@ function assertClaudeConfigPath(
   )
     throw cliError("client-config-invalid");
   safeRuntimePath(options.claudeMcpConfigPath);
+}
+
+function assertClaudeHookRuntime(
+  options: Pick<
+    ClientRegistrationOptions,
+    "claudeSettingsPath" | "clients" | "runtimeCommand" | "runtimeScript"
+  >,
+): void {
+  if (
+    !options.clients.includes("claude-code") ||
+    options.claudeSettingsPath === undefined
+  )
+    return;
+  assertAbsoluteConfigPath(options.claudeSettingsPath);
+  quoteHookPath(options.runtimeCommand);
+  quoteHookPath(options.runtimeScript);
+}
+
+function assertAbsoluteConfigPath(path: string): void {
+  if (!isAbsolute(path)) throw cliError("client-config-invalid");
+  safeRuntimePath(path);
 }
 function safeStringArray(value: unknown): value is string[] {
   return (

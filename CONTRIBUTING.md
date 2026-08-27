@@ -53,14 +53,12 @@ pnpm zero-trace
 ```
 
 Maintainers also keep project-specific identifiers in a non-empty,
-newline-delimited file outside the repository and artifacts. The file must stay
-local and uncommitted. Publication requires both the fail-closed publication
-flag and an absolute path to that file:
+newline-delimited file outside the repository and artifacts. Point the release
+scan at it without copying its contents into the tree:
 
 ```sh
-MEMORY_CORTEX_PUBLICATION=1 \
-  MEMORY_CORTEX_DENYLIST_FILE=/absolute/path/to/local-publication-denylist.txt \
-  pnpm zero-trace
+test -s "$MEMORY_CORTEX_DENYLIST_FILE"
+pnpm zero-trace
 ```
 
 When that variable is set, zero-trace applies each fixed-string entry to the

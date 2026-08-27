@@ -18,6 +18,7 @@ export interface OllamaTransportOptions {
 }
 
 export interface OllamaTransport {
+  readonly isLoopback: boolean;
   postJson(
     path: "/api/embed" | "/api/generate",
     body: Readonly<Record<string, unknown>>,
@@ -29,7 +30,7 @@ export interface OllamaTransport {
 export function createOllamaTransport(
   options: OllamaTransportOptions = {},
 ): OllamaTransport {
-  const baseUrl = parseBaseUrl(
+  const target = parseBaseUrl(
     options.baseUrl ?? "http://127.0.0.1:11434",
     options.allowRemote ?? false,
   );
@@ -45,6 +46,7 @@ export function createOllamaTransport(
   }
 
   return Object.freeze({
+    isLoopback: target.isLoopback,
     async postJson(
       path: "/api/embed" | "/api/generate",
       body: Readonly<Record<string, unknown>>,
@@ -67,7 +69,7 @@ export function createOllamaTransport(
       const request = async (): Promise<unknown> => {
         let response: Response;
         try {
-          response = await callFetch(new URL(path, baseUrl), {
+          response = await callFetch(new URL(path, target.baseUrl), {
             method: "POST",
             redirect: "error",
             signal: controller.signal,
@@ -164,25 +166,29 @@ async function readBoundedJson(
   }
 }
 
-function parseBaseUrl(raw: string, allowRemote: boolean): URL {
+function parseBaseUrl(
+  raw: string,
+  allowRemote: boolean,
+): Readonly<{ baseUrl: URL; isLoopback: boolean }> {
   let parsed: URL;
   try {
     parsed = new URL(raw);
   } catch {
     throw invalidConfiguration();
   }
+  const isLoopback = LOOPBACK_HOSTS.has(parsed.hostname);
   if (
     !["http:", "https:"].includes(parsed.protocol) ||
     parsed.username.length > 0 ||
     parsed.password.length > 0 ||
     parsed.search.length > 0 ||
     parsed.hash.length > 0 ||
-    (!allowRemote && !LOOPBACK_HOSTS.has(parsed.hostname))
+    (!allowRemote && !isLoopback)
   ) {
     throw invalidConfiguration();
   }
   parsed.pathname = "/";
-  return parsed;
+  return Object.freeze({ baseUrl: parsed, isLoopback });
 }
 
 export function boundedInteger(

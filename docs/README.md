@@ -17,7 +17,6 @@ Start with the path that matches what you are trying to do.
 | Get a direct answer to a common question | [FAQ](FAQ.md) |
 | Review architecture and trust boundaries | [Architecture](../ARCHITECTURE.md), [diagrams](ARCHITECTURE-DIAGRAMS.md), and [threat model](THREAT-MODEL.md) |
 | Prepare a public source release | [Publication checklist](PUBLICATION-CHECKLIST.md) |
-| Review the current release decision | [Release readiness](RELEASE-READINESS-2026-07-21.md) |
 | Review the native product experience | [macOS UI audit](UI-AUDIT-2026-07-21.md) |
 | Review the historical independent audit | [Public source audit](PUBLIC-SOURCE-AUDIT.md) |
 | Troubleshoot a failure | [Troubleshooting](TROUBLESHOOTING.md) |

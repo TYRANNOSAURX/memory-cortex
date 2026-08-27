@@ -1,3 +1,18 @@
 # Synthetic credential-shape fixture used to prove session diagnostics never echo secrets.
 5a1cb0ac3cfdc829756e564e088f02d4ca558967:packages/cli/test/session-spool.test.ts:generic-api-key:295
 packages/cli/test/session-spool.test.ts:generic-api-key:297
+# SHA-256 checksums in the connector-sdk API-surface lockfile — hashes, not credentials.
+packages/connector-sdk/api/public-types.sha256.json:generic-api-key:7
+packages/connector-sdk/api/public-types.sha256.json:generic-api-key:8
+packages/connector-sdk/api/public-types.sha256.json:generic-api-key:9
+4582441ec5cb9cdc27b8de7121b5985eeeef4355:packages/connector-sdk/api/public-types.sha256.json:generic-api-key:7
+4582441ec5cb9cdc27b8de7121b5985eeeef4355:packages/connector-sdk/api/public-types.sha256.json:generic-api-key:8
+4582441ec5cb9cdc27b8de7121b5985eeeef4355:packages/connector-sdk/api/public-types.sha256.json:generic-api-key:9
+7ddb3a1ee74b38294e1a8193488f36121d119411:packages/connector-sdk/api/public-types.sha256.json:generic-api-key:6
+7ddb3a1ee74b38294e1a8193488f36121d119411:packages/connector-sdk/api/public-types.sha256.json:generic-api-key:7
+7ddb3a1ee74b38294e1a8193488f36121d119411:packages/connector-sdk/api/public-types.sha256.json:generic-api-key:8
+e918ceeb644cb7db5337927a49ecc92a2c8121e4:packages/connector-sdk/api/public-types.sha256.json:generic-api-key:7
+e918ceeb644cb7db5337927a49ecc92a2c8121e4:packages/connector-sdk/api/public-types.sha256.json:generic-api-key:8
+e918ceeb644cb7db5337927a49ecc92a2c8121e4:packages/connector-sdk/api/public-types.sha256.json:generic-api-key:9
+# Untracked vendored Node header inside the ignored macOS .build tree — a C++ constant, not a key.
+apps/macos/MemoryCortex/.build/vendor/node-v22.23.1-darwin-arm64/include/node/v8-internal.h:generic-api-key:130

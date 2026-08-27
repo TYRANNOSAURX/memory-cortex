@@ -1,4 +1,5 @@
 import type { Embedder } from "@memory-cortex/contracts";
+import { availableParallelism } from "node:os";
 
 import { invalidInput, invalidOutput } from "./errors.js";
 import {
@@ -20,7 +21,18 @@ export interface OllamaEmbedderOptions extends OllamaTransportOptions {
   readonly maxBatch?: number;
   readonly maxTextBytes?: number;
   readonly maxResponseBytes?: number;
+  readonly numThreads?: number;
 }
+
+export interface OllamaEmbedderEnvironment {
+  readonly platform: NodeJS.Platform;
+  readonly availableParallelism: () => number;
+}
+
+const DEFAULT_ENVIRONMENT: OllamaEmbedderEnvironment = Object.freeze({
+  platform: process.platform,
+  availableParallelism,
+});
 
 /** Local `/api/embed` adapter with a loopback fence and fail-closed model identity. */
 export class OllamaEmbedder implements Embedder {
@@ -31,6 +43,7 @@ export class OllamaEmbedder implements Embedder {
   readonly #maxRequestBytes: number;
   readonly #maxResponseBytes: number;
   readonly #transport: OllamaTransport;
+  readonly #requestOptions: Readonly<{ num_thread: number }> | undefined;
   #identityPromise:
     | Promise<{
         readonly model: string;
@@ -39,7 +52,10 @@ export class OllamaEmbedder implements Embedder {
       }>
     | undefined;
 
-  constructor(options: OllamaEmbedderOptions) {
+  constructor(
+    options: OllamaEmbedderOptions,
+    environment: OllamaEmbedderEnvironment = DEFAULT_ENVIRONMENT,
+  ) {
     this.#model = parseModel(options.model);
     this.#expectedDimensions =
       options.expectedDimensions === undefined
@@ -66,6 +82,23 @@ export class OllamaEmbedder implements Embedder {
       256 * 1_024 * 1_024,
     );
     this.#transport = createOllamaTransport(options);
+    const explicitNumThreads =
+      options.numThreads === undefined
+        ? undefined
+        : boundedInteger(options.numThreads, 1, 256);
+    const numThreads =
+      explicitNumThreads ??
+      (this.#transport.isLoopback && environment.platform === "linux"
+        ? boundedInteger(
+            Math.min(environment.availableParallelism(), 256),
+            1,
+            256,
+          )
+        : undefined);
+    this.#requestOptions =
+      numThreads === undefined
+        ? undefined
+        : Object.freeze({ num_thread: numThreads });
   }
 
   identity(): Promise<{
@@ -125,6 +158,9 @@ export class OllamaEmbedder implements Embedder {
         model: this.#model,
         input: [...texts],
         truncate: false,
+        ...(this.#requestOptions === undefined
+          ? {}
+          : { options: this.#requestOptions }),
       }),
       this.#maxResponseBytes,
       "embedding",

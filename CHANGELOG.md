@@ -8,6 +8,15 @@ packages follow semantic versioning.
 
 ### Changed
 
+- Claude Code hooks now use its preserved three-field command shape, migrate
+  exact legacy entries, sweep receipt-corroborated stripped entries, and
+  converge drift without blocking app-bridge or MCP proxy startup.
+- `SessionEnd` hooks now run synchronously with the same five-second timeout as
+  the other Claude Code hook events so the durable spool write finishes before
+  Claude continues.
+- Ollama embed requests now pin `num_thread` to Linux loopback's
+  `availableParallelism()` (capped at 256), honor an explicit `numThreads`
+  override on every target, and omit the option otherwise.
 - Release-candidate evidence and package metadata remain under review.
 
 ## 1.0.0 - unreleased source candidate

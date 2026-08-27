@@ -133,6 +133,27 @@ reject_noncanonical_history_paths() {
 
 scan_tree() {
   local target="$1"
+  if command -v rg >/dev/null 2>&1; then
+    rg \
+      --hidden \
+      --glob '!.git/**' \
+      --glob '!**/.build/**' \
+      --glob '!coverage/**' \
+      --glob '!dist/**' \
+      --glob '!node_modules/**' \
+      --line-number \
+      --no-heading \
+      --color never \
+      --no-messages \
+      -e "$email_pattern" \
+      -e "$unix_home_pattern" \
+      -e "$windows_home_pattern" \
+      -e "$aws_access_key_pattern" \
+      -e "$private_key_pattern" \
+      "$target" | awk -F: 'NF >= 3 { path=$1; sub(/^\.\//, "", path); print path ":" $2 }' | sort -u
+    return
+  fi
+
   grep \
     --recursive \
     --binary-files=without-match \
@@ -180,6 +201,23 @@ scan_denylist() {
     return 2
   fi
 
+  if command -v rg >/dev/null 2>&1; then
+    rg \
+      --hidden \
+      --fixed-strings \
+      --glob '!.git/**' \
+      --glob '!**/.build/**' \
+      --glob '!coverage/**' \
+      --glob '!dist/**' \
+      --glob '!node_modules/**' \
+      --files-with-matches \
+      --no-messages \
+      -I \
+      --file "$denylist" \
+      "$target"
+    return
+  fi
+
   grep \
     --recursive \
     --files-with-matches \
@@ -190,7 +228,6 @@ scan_denylist() {
     --exclude-dir=dist \
     --exclude-dir=node_modules \
     --fixed-strings \
-    --ignore-case \
     --file="$denylist" \
     "$target"
 }
@@ -277,7 +314,6 @@ if [[ $# -eq 0 ]] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
         --full-name \
         -I \
         --fixed-strings \
-        --ignore-case \
         -f "$denylist" \
         "$revision" \
         -- || denylist_history_status=$?

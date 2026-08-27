@@ -53,11 +53,17 @@ describe("OllamaEmbedder", () => {
         });
       },
     );
-    const embedder = new OllamaEmbedder({
-      model: "embeddinggemma",
-      expectedDimensions: 3,
-      fetch,
-    });
+    const embedder = new OllamaEmbedder(
+      {
+        model: "embeddinggemma",
+        expectedDimensions: 3,
+        fetch,
+      },
+      {
+        platform: "darwin",
+        availableParallelism: () => 8,
+      },
+    );
 
     await expect(embedder.identity()).resolves.toEqual({
       model: "embeddinggemma",
@@ -76,6 +82,133 @@ describe("OllamaEmbedder", () => {
       truncate: false,
     });
   });
+
+  it("sends an explicit thread override for every request on any target", async () => {
+    const bodies: Readonly<Record<string, unknown>>[] = [];
+    const embedder = new OllamaEmbedder(
+      {
+        model: "embeddinggemma",
+        baseUrl: "https://models.example.test",
+        allowRemote: true,
+        numThreads: 7,
+        fetch: async (_input, init) => {
+          const body = JSON.parse(String(init?.body)) as Readonly<
+            Record<string, unknown>
+          >;
+          bodies.push(body);
+          return jsonResponse({
+            embeddings: (body["input"] as string[]).map(() => [0.1, 0.2]),
+          });
+        },
+      },
+      {
+        platform: "darwin",
+        availableParallelism: () => {
+          throw new Error("explicit override must not inspect parallelism");
+        },
+      },
+    );
+
+    await embedder.identity();
+    await embedder.embed(["alpha"]);
+
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toMatchObject({ options: { num_thread: 7 } });
+    expect(bodies[1]).toMatchObject({ options: { num_thread: 7 } });
+  });
+
+  it.each([
+    { available: 12, expected: 12 },
+    { available: 300, expected: 256 },
+  ])(
+    "pins Linux loopback requests to $expected threads when $available are available",
+    async ({ available, expected }) => {
+      const bodies: Readonly<Record<string, unknown>>[] = [];
+      const embedder = new OllamaEmbedder(
+        {
+          model: "embeddinggemma",
+          fetch: async (_input, init) => {
+            const body = JSON.parse(String(init?.body)) as Readonly<
+              Record<string, unknown>
+            >;
+            bodies.push(body);
+            return jsonResponse({
+              embeddings: (body["input"] as string[]).map(() => [0.1, 0.2]),
+            });
+          },
+        },
+        {
+          platform: "linux",
+          availableParallelism: () => available,
+        },
+      );
+
+      await embedder.identity();
+      await embedder.embed(["alpha"]);
+
+      expect(bodies).toHaveLength(2);
+      expect(bodies[0]).toMatchObject({
+        options: { num_thread: expected },
+      });
+      expect(bodies[1]).toMatchObject({
+        options: { num_thread: expected },
+      });
+    },
+  );
+
+  it.each([
+    {
+      name: "macOS loopback",
+      platform: "darwin" as const,
+      transport: {},
+    },
+    {
+      name: "Linux remote",
+      platform: "linux" as const,
+      transport: {
+        baseUrl: "https://models.example.test",
+        allowRemote: true,
+      },
+    },
+  ])("omits thread options for $name defaults", async (testCase) => {
+    let body: Readonly<Record<string, unknown>> | undefined;
+    const embedder = new OllamaEmbedder(
+      {
+        model: "embeddinggemma",
+        ...testCase.transport,
+        fetch: async (_input, init) => {
+          body = JSON.parse(String(init?.body)) as Readonly<
+            Record<string, unknown>
+          >;
+          return jsonResponse({ embeddings: [[0.1, 0.2]] });
+        },
+      },
+      {
+        platform: testCase.platform,
+        availableParallelism: () => {
+          throw new Error("unqualified targets must not inspect parallelism");
+        },
+      },
+    );
+
+    await embedder.identity();
+
+    expect(body).toBeDefined();
+    expect(body).not.toHaveProperty("options");
+  });
+
+  it.each([0, 257, 1.5, Number.NaN])(
+    "rejects invalid numThreads value %s",
+    (numThreads) => {
+      expect(
+        () =>
+          new OllamaEmbedder({
+            model: "embeddinggemma",
+            numThreads,
+          }),
+      ).toThrow("Ollama adapter configuration is invalid");
+    },
+  );
 
   it("rejects dimension drift, malformed vectors, and invalid inputs", async () => {
     let dimensions = 3;
