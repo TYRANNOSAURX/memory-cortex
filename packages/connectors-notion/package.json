@@ -24,7 +24,7 @@
     "@memory-cortex/connector-sdk": "workspace:*"
   },
   "devDependencies": {
-    "typescript": "5.9.3",
-    "vitest": "4.1.10"
+    "typescript": "7.0.2",
+    "vitest": "4.1.11"
   }
 }

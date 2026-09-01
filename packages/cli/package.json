@@ -59,7 +59,7 @@
     "@types/node": "22.15.3",
     "esbuild": "0.28.1",
     "sqlite-vec": "0.1.9",
-    "typescript": "5.9.3",
-    "vitest": "4.1.10"
+    "typescript": "7.0.2",
+    "vitest": "4.1.11"
   }
 }
